@@ -32,7 +32,7 @@ MODEL_NAME: str = _get_required_env("MODEL_NAME", "your_gemini_flash_model")
 TAVILY_API_KEY: str = os.getenv("TAVILY_API_KEY", "").strip()
 
 # Exact reply the strict tax bot must return when the KB does not cover a question (defined once).
-FALLBACK_MESSAGE: str = "Sorry, I don't have enough information to answer that."
+FALLBACK_MESSAGE: str = "Sorry, I don't have enough information to answer that. I can only answer tax-related questions covered in my knowledge base."
 
 # Path to the main knowledge base JSON file used by the tax chatbot.
 KB_PATH: Path = BASE_DIR / "data" / "kb.json"
