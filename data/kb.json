@@ -1,0 +1,99 @@
+[
+  {
+    "id": "kb_001",
+    "topic": "Old vs new tax regime basics",
+    "content": "Indian individual taxpayers can choose between the new tax regime (default in recent years) and the old tax regime. The new regime generally offers lower slab rates with fewer exemptions and deductions, while the old regime allows claiming deductions such as HRA and Chapter VI-A sections if eligible. Confirm the applicable financial year rules on the official portal before filing.",
+    "sources": ["https://www.incometax.gov.in/iec/f Ministry-or-regime-guide"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_002",
+    "topic": "Standard deduction basics",
+    "content": "Standard deduction is a flat deduction available against salary/pension income without needing separate expense bills for that component. Eligibility and exact rupee limits depend on the chosen tax regime and the applicable financial year. Check the official Income Tax India portal for the current year's amount.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_003",
+    "topic": "Section 80C overview",
+    "content": "Section 80C of the Income-tax Act provides deductions for specified investments and expenditures (such as EPF, PPF, ELSS, or life insurance premiums, subject to statutory conditions). Availability depends on regime selection and eligibility rules for the relevant tax year. Verify current limits and qualifying instruments on official sources.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_004",
+    "topic": "HRA exemption basics",
+    "content": "House Rent Allowance (HRA) exemption is available to eligible salaried taxpayers who pay rent for accommodation they do not own, subject to statutory conditions under the Income-tax Act. The exempt portion is generally the minimum of prescribed components based on salary, rent paid, and city category. Check regime applicability for your filing year.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_005",
+    "topic": "ITR forms overview",
+    "content": "Income Tax Return (ITR) forms (such as ITR-1, ITR-2, ITR-3, and ITR-4) are prescribed based on taxpayer category, income sources, residential status, and thresholds. Choosing the wrong form can lead to defective-return notices. Confirm the exact form for your profile on the e-filing portal.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_006",
+    "topic": "PAN basics",
+    "content": "Permanent Account Number (PAN) is a ten-character alphanumeric identifier issued by the Income Tax Department to track financial transactions and tax filings. It is required for filing returns, receiving most refunds, and many banking or compliance actions. Keep PAN linked/valid per current government directives.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_007",
+    "topic": "Advance tax basics",
+    "content": "Advance tax is income tax paid in installments during the financial year rather than only at year-end filing. It generally applies when estimated tax liability after TDS crosses the statutory threshold. Interest may apply for delayed or short installments under the Income-tax Act.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_008",
+    "topic": "Filing due-date basics",
+    "content": "Statutory ITR due dates depend on taxpayer category (such as non-audit individuals versus audit cases). Filing after the due date can trigger late fees, interest, or restrictions on carrying forward certain losses. Always check official notifications for extensions or year-specific deadlines.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_009",
+    "topic": "Refund status basics",
+    "content": "An income tax refund arises when taxes paid or deducted exceed final assessed tax liability. Taxpayers can track processing and refund status on the e-filing portal after e-verification of the return. Bank account validation and PAN-bank linking are required for credit.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_010",
+    "topic": "Form 16 basics",
+    "content": "Form 16 is a TDS certificate issued by an employer summarizing salary paid and tax deducted at source for the financial year. It typically has Part A (certificate/TDS summary) and Part B (salary and deduction annexure). Use it alongside AIS and Form 26AS when reconciling returns.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_011",
+    "topic": "Tax slab concept",
+    "content": "Income tax slabs divide taxable income into progressive brackets, where higher portions of income are taxed at higher marginal rates rather than applying the top rate to all income. Rebates, surcharges, and cess may also affect final tax payable. Verify current slab tables on the official portal.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_012",
+    "topic": "TDS concept (general)",
+    "content": "Tax Deducted at Source (TDS) requires the payer to deduct a specified share of tax before crediting or paying certain incomes, depositing it with the government. It acts as advance collection and usually appears as credit in the payee's tax statements. Specific rates and thresholds vary by section.",
+    "sources": ["https://www.incometax.gov.in/"],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  }
+]
+
