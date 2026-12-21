@@ -62,6 +62,13 @@ def _enforce_strict_output(reply: str, fallback: str) -> str:
     if fallback.lower() in cleaned.lower():
         return fallback
 
+    # If the model output only the fallback's first sentence, collapse it to the exact fallback.
+    first_sentence = fallback.split(". ", 1)[0].strip()
+    if not first_sentence.endswith("."):
+        first_sentence += "."
+    if first_sentence.lower() in cleaned.lower():
+        return fallback
+
     return cleaned
 
 
@@ -85,6 +92,7 @@ def answer(question: str) -> str:
     raw_reply = ask_llm(
         system=system_prompt,
         prompt=wrapped_question,
-        temperature=min(TEMPERATURE, 0.0) if isinstance(TEMPERATURE, (int, float)) else 0.0,
+        temperature=TEMPERATURE,
     )
+
     return _enforce_strict_output(raw_reply, FALLBACK_MESSAGE)

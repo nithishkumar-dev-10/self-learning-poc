@@ -3,10 +3,14 @@
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
 from backend.config import KB_PATH
+
+# Allowed values for the added_by field per project data contract.
+ALLOWED_ADDED_BY: tuple[str, ...] = ("seed", "auto", "human")
 
 # Fields every knowledge base entry must have before it can be saved.
 REQUIRED_FIELDS: tuple[str, ...] = (
@@ -17,6 +21,13 @@ REQUIRED_FIELDS: tuple[str, ...] = (
     "added_at",
     "added_by",
 )
+
+# Serializes add_entry() read-modify-write so concurrent requests cannot lose entries.
+_WRITE_LOCK = threading.Lock()
+
+
+class KBLoadError(ValueError):
+    """Raised when data/kb.json exists but cannot be parsed into a valid list of entries."""
 
 
 def load_kb() -> list[dict[str, Any]]:
@@ -32,7 +43,7 @@ def load_kb() -> list[dict[str, Any]]:
         raw_text = kb_path.read_text(encoding="utf-8")
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
-        raise ValueError(
+        raise KBLoadError(
             f"Knowledge base file '{kb_path}' contains invalid JSON at line "
             f"{exc.lineno}, column {exc.colno}: {exc.msg}"
         ) from exc
@@ -42,9 +53,16 @@ def load_kb() -> list[dict[str, Any]]:
         ) from exc
 
     if not isinstance(data, list):
-        raise ValueError(
+        raise KBLoadError(
             f"Knowledge base file '{kb_path}' must contain a JSON list of entries."
         )
+
+    # Every entry must be a JSON object so callers can safely use .get() on it.
+    for index, item in enumerate(data):
+        if not isinstance(item, dict):
+            raise KBLoadError(
+                f"Knowledge base file '{kb_path}' entry at index {index} must be a JSON object."
+            )
 
     return data
 
@@ -103,20 +121,28 @@ def _validate_entry(entry: dict[str, Any]) -> None:
             "KB entry field 'sources' must be a non-empty list of URL strings."
         )
 
+    if entry["added_by"] not in ALLOWED_ADDED_BY:
+        raise ValueError(
+            "KB entry field 'added_by' must be one of: seed, auto, human."
+        )
+
 
 def add_entry(entry: dict[str, Any]) -> dict[str, Any]:
     """Validate a new KB entry, reject duplicate IDs, save it, and return it."""
     _validate_entry(entry)
 
-    # Re-read from disk so duplicate checking sees the latest saved entries.
-    entries = load_kb()
-    existing_ids = {item.get("id") for item in entries}
-    if entry["id"] in existing_ids:
-        raise ValueError(
-            f"Duplicate KB entry id '{entry['id']}'. Every entry must have a unique id."
-        )
+    # Hold the lock around the full read-modify-write so two concurrent adds
+    # cannot both read the old list and overwrite each other's entry.
+    with _WRITE_LOCK:
+        # Re-read from disk so duplicate checking sees the latest saved entries.
+        entries = load_kb()
+        existing_ids = {item.get("id") for item in entries}
+        if entry["id"] in existing_ids:
+            raise ValueError(
+                f"Duplicate KB entry id '{entry['id']}'. Every entry must have a unique id."
+            )
 
-    saved_entry = dict(entry)
-    entries.append(saved_entry)
-    save_kb(entries)
-    return saved_entry
+        saved_entry = dict(entry)
+        entries.append(saved_entry)
+        save_kb(entries)
+        return saved_entry
