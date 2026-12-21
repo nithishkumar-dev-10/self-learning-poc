@@ -88,7 +88,3 @@ def answer(question: str) -> str:
         temperature=min(TEMPERATURE, 0.0) if isinstance(TEMPERATURE, (int, float)) else 0.0,
     )
     return _enforce_strict_output(raw_reply, FALLBACK_MESSAGE)
-
-
-
-q

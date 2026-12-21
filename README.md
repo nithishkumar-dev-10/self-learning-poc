@@ -22,6 +22,8 @@ Strict Indian Income Tax Q&A chatbot grounded in a local JSON knowledge base, pa
 
 ## Architecture
 
+See also the Part A execution diagram: [docs/design_arch_part_a.png](docs/design_arch_part_a.png).
+
 ```mermaid
 flowchart LR
     U["User Question"] --> API["POST /chat (backend/main.py)"]
