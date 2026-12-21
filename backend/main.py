@@ -129,8 +129,16 @@ def create_kb_entry(request: KBCreateRequest) -> dict[str, Any]:
             "added_by": added_by,
         }
         return kb_store.add_entry(new_entry)
+    except kb_store.KBLoadError as exc:
+        # Malformed kb.json is a server-side data problem, so return a clean 500
+        # without exposing filesystem paths or parser details.
+        print(f"Error in POST /kb ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not load the knowledge base right now. Please check data/kb.json.",
+        ) from exc
     except ValueError as exc:
-        # Covers validation errors or duplicate IDs from kb_store.add_entry().
+        # Covers client validation errors or duplicate IDs from kb_store.add_entry().
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         print(f"Error in POST /kb ({type(exc).__name__})")
