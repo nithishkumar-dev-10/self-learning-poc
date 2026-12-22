@@ -1,0 +1,30 @@
+[
+  {
+    "run_id": "run_d1a700f1cf62",
+    "question": "[smoke test] What is the TDS rate on rent?",
+    "started_at": "2026-12-22T11:59:17.274800+00:00",
+    "ended_at": "2026-12-22T11:59:17.277239+00:00",
+    "steps": [
+      {
+        "name": "gap_detector",
+        "status": "ok",
+        "detail": "Fallback reply detected",
+        "time": "2026-12-22T11:59:17.275857+00:00"
+      },
+      {
+        "name": "scope_classifier",
+        "status": "ok",
+        "detail": "tax_general with confidence 0.92",
+        "time": "2026-12-22T11:59:17.276397+00:00"
+      },
+      {
+        "name": "research",
+        "status": "skipped",
+        "detail": "Smoke test does not call the web",
+        "time": "2026-12-22T11:59:17.276806+00:00"
+      }
+    ],
+    "decision": "rejected",
+    "reason": "Smoke test run, not a real learning attempt"
+  }
+]
