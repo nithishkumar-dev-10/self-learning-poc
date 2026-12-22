@@ -154,7 +154,7 @@ if __name__ == "__main__":
     # Small smoke test: create a fake run, log three steps, end it, and print the log.
     fake_id = start_run("[smoke test] What is the TDS rate on rent?")
     log_step(fake_id, "gap_detector", "ok", "Fallback reply detected")
-    log_step(fake_id, "scope_classifier", "ok", "tax_general with confidence 0.92")
+    log_step(fake_id, "scope_classifier", "ok", "is_tax=true, kb_useful=true, reason=general")
     log_step(fake_id, "research", "skipped", "Smoke test does not call the web")
     end_run(fake_id, "rejected", "Smoke test run, not a real learning attempt")
     print(json.dumps(get_log(), indent=2, ensure_ascii=False))
