@@ -55,6 +55,9 @@ MATCH_MODE: str = "equals"
 # Minimum scope-classifier confidence (0 to 1) required before researching a tax question.
 SCOPE_MIN_CONFIDENCE: float = 0.7
 
+# Maximum number of recent chat messages to include as conversation history.
+MAX_HISTORY: int = 6
+
 # Official websites allowed for Part B web research; checked in code even if search filters them.
 TRUSTED_DOMAINS: list[str] = [
     "incometax.gov.in",

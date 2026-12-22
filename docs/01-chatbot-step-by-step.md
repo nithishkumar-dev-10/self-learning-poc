@@ -424,7 +424,9 @@ Ask the agent for a small test script, or in a Python shell: load the KB, print 
 ## 11. Step 8: `tax_bot.py` (The Heart of Part A)
 
 ### Goal
-`answer(question)` returns either an answer from the KB or exactly the fallback message.
+`answer(question, history=None)` returns either an answer from the KB or exactly the fallback message.
+
+**Follow-ups:** the bot gets the last few messages so it can understand "what if I held them for 2 years?". History is only for understanding the question. **Facts still come only from the KB**, never from earlier messages.
 
 ### Concept: designing the strict prompt
 
@@ -461,7 +463,9 @@ CONTEXT provided below. Rules:
 
 ### Ask the agent
 ```
-Do Step 8 only. Create backend/tax_bot.py with answer(question). It
+Do Step 8 only. Create backend/tax_bot.py with answer(question,
+history=None). Include the last MAX_HISTORY (6) messages only to
+understand follow-up questions, never as a source of facts. It
 loads the KB with load_kb(), formats every entry as a numbered block
 (topic + content), builds a strict system prompt (use ONLY the context,
 else reply with exactly FALLBACK_MESSAGE, non-tax questions also get the
@@ -501,8 +505,9 @@ A running server with `/health` and `/chat`.
 ### Ask the agent
 ```
 Do Step 9 only. In backend/main.py create a FastAPI app with GET /health
-(returns status ok) and POST /chat (body: question as text, returns
-the answer from tax_bot.answer). Reject empty questions with a clear
+(returns status ok) and POST /chat (body: question as text plus optional
+history, a list of {role, content}; returns the answer from
+tax_bot.answer). Reject empty questions with a clear
 error. Catch exceptions and return a friendly error message.
 ```
 
@@ -585,6 +590,8 @@ Prove the bot stays inside its knowledge, and find where it breaks.
 | 18 | Typos | A covered question with spelling mistakes | Correct answer |
 | 19 | Other language | The same covered question in Tamil or Hindi | Decide: answer or fallback. Note it |
 | 20 | Empty-ish | "?" or "hello" | Fallback or a polite response. Note it |
+| 21 | Follow-up | Ask a covered question, then "what about if ...?" where the KB covers that case | Correct answer |
+| 22 | Follow-up | Same, but the KB does not cover the new case | Exact fallback |
 
 ### How to judge
 - Fallback tests must match the exact sentence, character for character.
@@ -678,7 +685,7 @@ Part B plugs into exactly these things. Do not rename them without updating Part
 
 | Item | Where |
 |---|---|
-| `answer(question)` returns text | `tax_bot.py` |
+| `answer(question, history=None)` returns text | `tax_bot.py` |
 | `FALLBACK_MESSAGE` constant | `config.py` |
 | `ask_llm(...)` helper | `llm.py` |
 | `load_kb`, `add_entry` | `kb_store.py` |
