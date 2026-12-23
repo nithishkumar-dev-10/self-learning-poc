@@ -4,3 +4,5 @@ google-genai
 python-dotenv
 pydantic
 tavily-python
+pytest
+httpx
