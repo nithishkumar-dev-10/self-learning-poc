@@ -328,6 +328,62 @@ def test_malformed_cache_entry_is_ignored_and_refetched(
     assert saved[research._cache_key(query)] == results
 
 
+@pytest.mark.parametrize("invalid_limit", ["bad", None, True, -3, 0])
+def test_invalid_research_limits_fall_back_safely(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_tavily: type[_FakeTavily],
+    invalid_limit: Any,
+) -> None:
+    """Malformed MAX_SOURCES/MAX_SOURCE_CHARS never raise; safe defaults apply."""
+    monkeypatch.setattr(config, "MAX_SOURCES", invalid_limit)
+    monkeypatch.setattr(config, "MAX_SOURCE_CHARS", invalid_limit)
+    fake_tavily.response = {
+        "results": [
+            {
+                "url": "https://incometax.gov.in/page",
+                "title": "Official page",
+                "content": "Valid trusted content for the malformed limit check.",
+            }
+        ]
+    }
+
+    results = research.research(f"Limit fallback query {invalid_limit!r}")
+
+    assert results == [
+        {
+            "url": "https://incometax.gov.in/page",
+            "title": "Official page",
+            "text": "Valid trusted content for the malformed limit check.",
+        }
+    ]
+    assert fake_tavily.search_calls[0]["max_results"] == 4
+
+
+def test_research_catches_unexpected_helper_exception_and_does_not_cache(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unexpected _call_tavily exception returns [] and leaves cache untouched."""
+    raw_detail = "secret-helper-detail /private/tmp/leaked"
+
+    def boom(query: str) -> Any:
+        raise RuntimeError(raw_detail)
+
+    monkeypatch.setattr(research, "_call_tavily", boom)
+    query = "Unexpected helper failure query"
+
+    assert research.research(query) == []
+
+    out = capsys.readouterr().out
+    assert "Research skipped: Tavily helper failed (RuntimeError)." in out
+    assert raw_detail not in out
+    assert "secret-helper-detail" not in out
+    cache_path = Path(config.CACHE_PATH)
+    assert not cache_path.exists() or research._cache_key(query) not in json.loads(
+        cache_path.read_text(encoding="utf-8")
+    )
+
+
 @pytest.mark.live
 def test_live_research_smoke() -> None:
     """Opt-in live smoke check: one real trusted Tavily search (uses API quota).

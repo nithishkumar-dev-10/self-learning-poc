@@ -9,7 +9,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
-from backend import config, kb_store, learner, pipeline_log, tax_bot
+from backend import config, kb_store, learner, main as main_module, pipeline_log, tax_bot
 from backend.main import app
 
 FALLBACK = config.FALLBACK_MESSAGE
@@ -193,31 +193,66 @@ def test_post_kb_generates_next_id_after_a_gap(client: TestClient) -> None:
     ]
 
 
-def test_post_kb_currently_allows_duplicate_topic_and_content(
+def test_post_kb_rejects_duplicate_topic_and_leaves_kb_unchanged(
     client: TestClient,
 ) -> None:
-    """Document current contract: only generated IDs are unique, not topic/content.
-
-    add_auto_entry() and approve_pending() reject duplicate topic/content, but
-    add_entry() (used by POST /kb) only rejects duplicate IDs. This test pins
-    the current 201 behavior so any future enforcement change is visible.
-    """
+    """POST /kb rejects a duplicate topic with 400 and keeps the KB unchanged."""
     first = client.post("/kb", json=_kb_payload())
     assert first.status_code == 201
+    before = client.get("/kb").json()
 
     duplicate = client.post(
         "/kb",
         json=_kb_payload(
-            sources=["https://www.incometax.gov.in/another-valid-source"],
+            topic="  tds ON rent!!! ",
+            content="A different explanation for the same topic.",
         ),
     )
 
-    # Current behavior: duplicate topic/content is accepted under a new id.
-    assert duplicate.status_code == 201
-    entries = client.get("/kb").json()
-    assert [entry["id"] for entry in entries] == ["kb_001", "kb_002"]
-    assert entries[0]["topic"] == entries[1]["topic"]
-    assert entries[0]["content"] == entries[1]["content"]
+    assert duplicate.status_code == 400
+    assert "duplicate" in duplicate.json()["detail"].lower()
+    assert client.get("/kb").json() == before
+
+
+def test_post_kb_rejects_duplicate_content_after_normalization(
+    client: TestClient,
+) -> None:
+    """POST /kb rejects duplicate normalized content even with a new topic."""
+    assert client.post("/kb", json=_kb_payload()).status_code == 201
+    before = client.get("/kb").json()
+
+    duplicate = client.post(
+        "/kb",
+        json=_kb_payload(
+            topic="A new topic label",
+            content="  TDS ON RENT is 10% under Section 194-I!!! ",
+        ),
+    )
+
+    assert duplicate.status_code == 400
+    assert "duplicate" in duplicate.json()["detail"].lower()
+    assert client.get("/kb").json() == before
+
+
+def test_post_kb_allows_distinct_topic_and_content(
+    client: TestClient,
+) -> None:
+    """Distinct topic and content are accepted as a second KB entry."""
+    assert client.post("/kb", json=_kb_payload()).status_code == 201
+
+    second = client.post(
+        "/kb",
+        json=_kb_payload(
+            topic="TDS on professional fees",
+            content="Section 194J applies to fees for professional services.",
+        ),
+    )
+
+    assert second.status_code == 201
+    assert [entry["id"] for entry in client.get("/kb").json()] == [
+        "kb_001",
+        "kb_002",
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -579,3 +614,35 @@ def test_unknown_route_returns_404(client: TestClient) -> None:
     response = client.get("/does-not-exist")
 
     assert response.status_code == 404
+
+
+def test_root_returns_clean_404_before_frontend_exists(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """GET / fails cleanly with 404 when frontend/index.html is not built yet."""
+    monkeypatch.setattr(main_module, "FRONTEND_DIR", tmp_path)
+
+    response = client.get("/")
+
+    assert response.status_code == 404
+    assert "Frontend is not available yet" in response.json()["detail"]
+    assert "Traceback" not in response.text
+
+
+def test_root_serves_frontend_index_when_present(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """GET / serves frontend/index.html as HTML for same-origin Step 10 UI."""
+    index_path = tmp_path / "index.html"
+    index_path.write_text("<h1>Tax demo</h1>", encoding="utf-8")
+    monkeypatch.setattr(main_module, "FRONTEND_DIR", tmp_path)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.text == "<h1>Tax demo</h1>"

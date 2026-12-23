@@ -25,6 +25,7 @@
 #   - A whole-run time limit stops slow runs before they can spend more quota.
 
 import math
+import sys
 import threading
 import time
 from pathlib import Path
@@ -58,6 +59,14 @@ _IN_FLIGHT: set[str] = set()
 _FAILED_AT: dict[str, float] = {}
 
 
+class _SafeRunLimitTimeout(TimeoutError):
+    """Timeout from the run budget whose message contains only safe guidance."""
+
+
+class _SafeRunLimitBudget(RuntimeError):
+    """Budget error from run controls whose message contains only safe guidance."""
+
+
 def _normalize_question(question: Any) -> str:
     """Normalize a question so case, spacing and trailing punctuation do not matter."""
     if not isinstance(question, str):
@@ -75,20 +84,38 @@ def _preview(text: Any, limit: int = 140) -> str:
     return clean[: limit - 1].rstrip() + "…"
 
 
-def _error_text(exc: BaseException) -> str:
-    """Return a short human-readable error label without hiding its type."""
-    message = str(exc).strip()
-    if message:
-        return f"{type(exc).__name__}: {message}"
-    return type(exc).__name__
+def _redact_debug_text(text: str) -> str:
+    """Remove configured API keys before logging exception details to stderr."""
+    redacted = text
+    for setting_name in ("GEMINI_API_KEY", "TAVILY_API_KEY"):
+        secret = str(getattr(config, setting_name, "") or "").strip()
+        if secret:
+            redacted = redacted.replace(secret, "[REDACTED]")
+    return redacted
+
+
+def _log_error_detail(context: str, exc: BaseException) -> None:
+    """Write detailed diagnostics only to server stderr, never to API or log JSON."""
+    message = _redact_debug_text(str(exc).strip())
+    detail = f"{type(exc).__name__}: {message}" if message else type(exc).__name__
+    print(f"{context}: {detail}", file=sys.stderr)
+
+
+def _public_error_text(exc: BaseException) -> str:
+    """Return public-safe error text without raw exception messages or filesystem paths."""
+    if isinstance(exc, (_SafeRunLimitTimeout, _SafeRunLimitBudget)):
+        return str(exc).strip() or type(exc).__name__
+    return f"{type(exc).__name__} (details hidden; check server log)"
 
 
 def _number_setting(name: str, default: float) -> float:
     """Read a numeric config setting safely, falling back to a safe default."""
     raw_value = getattr(config, name, default)
+    if isinstance(raw_value, bool):
+        return float(default)
     try:
         value = float(raw_value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return float(default)
     if not math.isfinite(value):
         return float(default)
@@ -113,6 +140,24 @@ def _run_time_limit_seconds() -> float:
     )
 
 
+def _scope_min_confidence() -> float:
+    """Return a finite confidence threshold in [0, 1], falling back safely."""
+    value = _number_setting("SCOPE_MIN_CONFIDENCE", 0.7)
+    if not math.isfinite(value) or not (0.0 <= value <= 1.0):
+        return 0.7
+    return value
+
+
+def _cooldown_reason(remaining: float) -> str:
+    """Explain how long remains before a failed question can be retried."""
+    cooldown_minutes = _cooldown_seconds() / 60.0
+    return (
+        f"This question failed recently; try again in about "
+        f"{int(math.ceil(remaining))} seconds "
+        f"(cooldown is {cooldown_minutes:.1f} minutes)."
+    )
+
+
 def _new_budget(started_at: float) -> dict[str, Any]:
     """Create a small per-run budget record for call count and elapsed time."""
     return {
@@ -134,7 +179,7 @@ def _check_limits(
     """
     elapsed = time.monotonic() - float(budget["started_at"])
     if elapsed >= float(budget["time_limit_seconds"]):
-        raise TimeoutError(
+        raise _SafeRunLimitTimeout(
             f"Learning run exceeded its {budget['time_limit_seconds']:.0f}-second "
             f"time limit before {step_name}. Raise RUN_TIME_LIMIT_SECONDS in "
             "config.py or check for slow network/API responses."
@@ -144,7 +189,7 @@ def _check_limits(
     limit = int(budget["max_calls"])
     reserve = max(0, int(planned_calls))
     if reserve and used + reserve > limit:
-        raise RuntimeError(
+        raise _SafeRunLimitBudget(
             f"Learning run needs {used + reserve} model calls before {step_name}, "
             f"but MAX_CALLS_PER_RUN is {limit}. Raise MAX_CALLS_PER_RUN in config.py."
         )
@@ -261,8 +306,46 @@ def _run_pipeline(
     """Run steps 1 to 6 in order and return the final summary."""
     # Step 1: get the bot reply if the caller did not supply one, then check gap.
     state["step"] = "gap_detector"
+    preclaimed = False
     if bot_reply is None:
         _check_limits(budget, "tax_bot.answer", planned_calls=1)
+
+        # For /learn, block duplicate/failed questions before spending a bot call.
+        blocked_decision: str | None = None
+        blocked_reason = ""
+        blocked_step = ""
+        with _GUARD_LOCK:
+            if key in _IN_FLIGHT:
+                blocked_decision = "ignored_in_flight"
+                blocked_reason = (
+                    "The same question is already being learned by another run."
+                )
+                blocked_step = "in_flight_guard"
+            else:
+                cooldown_seconds = _cooldown_seconds()
+                now = time.monotonic()
+                if cooldown_seconds > 0.0:
+                    _prune_failed_locked(now, cooldown_seconds)
+                failed_at = _FAILED_AT.get(key)
+                remaining = (
+                    max(0.0, cooldown_seconds - (now - failed_at))
+                    if failed_at is not None and cooldown_seconds > 0.0
+                    else 0.0
+                )
+                if remaining > 0.0:
+                    blocked_decision = "ignored_cooldown"
+                    blocked_reason = _cooldown_reason(remaining)
+                    blocked_step = "cooldown_guard"
+                else:
+                    _IN_FLIGHT.add(key)
+                    state["claimed"] = True
+                    preclaimed = True
+
+        if blocked_decision is not None:
+            state["step"] = blocked_step
+            pipeline_log.log_step(run_id, blocked_step, "ignored", blocked_reason)
+            return _make_summary(blocked_decision, blocked_reason)
+
         reply_text = tax_bot.answer(raw_question)
     else:
         _check_limits(budget, "gap_detector", planned_calls=0)
@@ -284,12 +367,13 @@ def _run_pipeline(
     # Step 2a: prevent the same normalized question from running twice at once.
     state["step"] = "in_flight_guard"
     _check_limits(budget, "in_flight_guard", planned_calls=0)
-    claimed = _claim_in_flight(key)
-    if not claimed:
-        reason = "The same question is already being learned by another run."
-        pipeline_log.log_step(run_id, "in_flight_guard", "ignored", reason)
-        return _make_summary("ignored_in_flight", reason)
-    state["claimed"] = True
+    if not preclaimed:
+        claimed = _claim_in_flight(key)
+        if not claimed:
+            reason = "The same question is already being learned by another run."
+            pipeline_log.log_step(run_id, "in_flight_guard", "ignored", reason)
+            return _make_summary("ignored_in_flight", reason)
+        state["claimed"] = True
     pipeline_log.log_step(
         run_id, "in_flight_guard", "ok", "No other run is learning this question."
     )
@@ -299,12 +383,7 @@ def _run_pipeline(
     state["step"] = guard_step
     remaining = _remaining_cooldown_seconds(key)
     if remaining > 0.0:
-        cooldown_minutes = _cooldown_seconds() / 60.0
-        reason = (
-            f"This question failed recently; try again in about "
-            f"{int(math.ceil(remaining))} seconds "
-            f"(cooldown is {cooldown_minutes:.1f} minutes)."
-        )
+        reason = _cooldown_reason(remaining)
         pipeline_log.log_step(run_id, guard_step, "ignored", reason)
         return _make_summary("ignored_cooldown", reason)
     pipeline_log.log_step(
@@ -337,10 +416,7 @@ def _run_pipeline(
         clean_question = raw_question
     clean_question = clean_question.strip()
 
-    min_confidence = _number_setting(
-        "SCOPE_MIN_CONFIDENCE",
-        float(getattr(config, "SCOPE_MIN_CONFIDENCE", 0.7)),
-    )
+    min_confidence = _scope_min_confidence()
     scope_status = (
         "ok" if is_tax and kb_useful and confidence >= min_confidence else "ignored"
     )
@@ -512,11 +588,12 @@ def _run_pipeline(
                 )
             return _make_summary("added", reason, new_answer, resolved)
         except Exception as exc:
+            _log_error_detail("Learner re-ask failed", exc)
             new_answer = None
             resolved = False
             reason = (
                 f"Added to the knowledge base (validator score {score:.2f}), "
-                f"but re-asking the bot failed: {_error_text(exc)}"
+                f"but re-asking the bot failed: {_public_error_text(exc)}"
             )
             _safe_log_step(run_id, "re_ask", "failed", reason)
             return _make_summary("added", reason, new_answer, resolved)
@@ -555,9 +632,10 @@ def learn(
     try:
         run_id = pipeline_log.start_run(raw_question)
     except Exception as exc:
+        _log_error_detail("Could not start pipeline run", exc)
         return _make_summary(
             "failed",
-            f"Could not start a pipeline run: {_error_text(exc)}",
+            f"Could not start a pipeline run: {_public_error_text(exc)}",
         )
 
     budget = _new_budget(started_at)
@@ -581,19 +659,27 @@ def learn(
                 state=state,
             )
     except Exception as exc:
+        _log_error_detail(f"Learning failed during {state['step']}", exc)
         decision = "failed"
-        reason = f"Learning failed during {state['step']}: {_error_text(exc)}"
+        reason = (
+            f"Learning failed during {state['step']}: {_public_error_text(exc)}"
+        )
         _safe_log_step(run_id, "error", "failed", reason)
         result = _make_summary(decision, reason)
     finally:
-        # This finally block is the only place the in-flight lock is released.
-        if state["claimed"]:
-            _release_in_flight(key)
         if result is None:
             result = _make_summary(
                 "failed", "Learning stopped without a result; nothing was learned."
             )
-        _update_cooldown(key, str(result.get("decision", "failed")))
+        decision = str(result.get("decision", "failed"))
+        try:
+            # Record failure cooldown before releasing the in-flight key so a
+            # waiting concurrent request cannot slip past the cooldown window.
+            _update_cooldown(key, decision)
+        finally:
+            # This finally block is the only place the in-flight lock is released.
+            if state["claimed"]:
+                _release_in_flight(key)
 
     # Always close the log record, even for early exits and exceptions.
     try:
@@ -601,9 +687,11 @@ def learn(
     except Exception as exc:
         # A broken log file must not crash the API. Keep the real outcome and
         # explain that the final status could not be saved.
+        _log_error_detail("Could not save final run status", exc)
         result = dict(result)
         result["reason"] = (
-            f"{result['reason']} (Could not save final run status: {_error_text(exc)})"
+            f"{result['reason']} (Could not save final run status: "
+            f"{_public_error_text(exc)})"
         )
 
     return result

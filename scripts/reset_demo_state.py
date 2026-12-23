@@ -33,11 +33,10 @@ DEFAULT_ARCHIVE_DIR: Path = DATA_DIR / "demo_archives"
 DEFAULT_CHECK_COUNT: int = 12
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
-    """Write text beside the target, flush it, then swap it in atomically."""
+def _stage_bytes_file(path: Path, data: bytes) -> Path:
+    """Write bytes to a same-folder temp file, flush/fsync, and return its path."""
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    # The temp file sits in the same folder so os.replace() is atomic.
     fd, temp_name = tempfile.mkstemp(
         prefix=f".{path.name}.",
         suffix=".tmp",
@@ -46,16 +45,81 @@ def _atomic_write_text(path: Path, text: str) -> None:
     temp_path = Path(temp_name)
 
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as temp_file:
-            temp_file.write(text)
+        with os.fdopen(fd, "wb") as temp_file:
+            temp_file.write(data)
             temp_file.flush()
             os.fsync(temp_file.fileno())
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+    return temp_path
+
+
+def _stage_text_file(path: Path, text: str) -> Path:
+    """Stage UTF-8 text beside the target file and return the temp path."""
+    return _stage_bytes_file(path, text.encode("utf-8"))
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write text beside the target, flush it, then swap it in atomically."""
+    temp_path = _stage_text_file(path, text)
+    try:
         os.replace(temp_path, path)
     except Exception:
         # Do not leave a half-written temp file behind if anything failed.
-        if temp_path.exists():
-            temp_path.unlink(missing_ok=True)
+        temp_path.unlink(missing_ok=True)
         raise
+
+
+def _write_files_transactionally(files: list[tuple[Path, str]]) -> None:
+    """Stage all files first, then replace them; restore originals on failure."""
+    originals: dict[Path, bytes | None] = {}
+    for path, _ in files:
+        if path.exists():
+            try:
+                originals[path] = path.read_bytes()
+            except OSError as exc:
+                raise OSError(
+                    f"Could not read existing state file '{path}': {exc}"
+                ) from exc
+        else:
+            originals[path] = None
+
+    staged: list[tuple[Path, Path]] = []
+    replaced: list[Path] = []
+    try:
+        for path, text in files:
+            staged.append((path, _stage_text_file(path, text)))
+
+        for path, temp_path in staged:
+            os.replace(temp_path, path)
+            replaced.append(path)
+    except Exception as exc:
+        rollback_failure: Exception | None = None
+        for path in reversed(replaced):
+            original = originals[path]
+            try:
+                if original is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    restore_temp = _stage_bytes_file(path, original)
+                    try:
+                        os.replace(restore_temp, path)
+                    except Exception:
+                        restore_temp.unlink(missing_ok=True)
+                        raise
+            except Exception as rollback_exc:
+                rollback_failure = rollback_exc
+        if rollback_failure is not None:
+            raise RuntimeError(
+                "Reset failed and the original state files could not be fully "
+                "restored. Check data/kb.json, data/pending.json, and "
+                "data/learn_log.json before retrying."
+            ) from exc
+        raise
+    finally:
+        for _, temp_path in staged:
+            temp_path.unlink(missing_ok=True)
 
 
 def _load_and_validate_seed(
@@ -122,12 +186,14 @@ def _reset_demo_state(
         # Archive before changing anything so a failed reset can still be undone.
         archived_files = _archive_existing_files(archive_dir)
 
-    # Restore kb.json exactly from the seed text using an atomic swap.
-    _atomic_write_text(KB_PATH, seed_text)
-
-    # Reset the pending review queue and pipeline log to empty JSON lists.
-    _atomic_write_text(PENDING_PATH, json.dumps([], indent=2) + "\n")
-    _atomic_write_text(LOG_PATH, json.dumps([], indent=2) + "\n")
+    # Stage all replacements first; roll back any completed swaps on failure.
+    _write_files_transactionally(
+        [
+            (KB_PATH, seed_text),
+            (PENDING_PATH, json.dumps([], indent=2) + "\n"),
+            (LOG_PATH, json.dumps([], indent=2) + "\n"),
+        ]
+    )
 
     return {
         "status": "ok",
@@ -145,14 +211,17 @@ def _reset_demo_state(
 
 def reset_demo_state(
     archive: bool = True,
-    archive_dir: Path = Path("data/demo_archives"),
+    archive_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Restore the original 12-entry KB and clear the pending queue and log.
 
     Raises FileNotFoundError or ValueError if data/kb.seed.json is missing,
     is not valid JSON, is not a list, or does not contain 12 entries.
     """
-    return _reset_demo_state(archive, archive_dir, DEFAULT_CHECK_COUNT)
+    resolved_archive_dir = (
+        DEFAULT_ARCHIVE_DIR if archive_dir is None else Path(archive_dir)
+    )
+    return _reset_demo_state(archive, resolved_archive_dir, DEFAULT_CHECK_COUNT)
 
 
 def main(argv: list[str] | None = None) -> int:

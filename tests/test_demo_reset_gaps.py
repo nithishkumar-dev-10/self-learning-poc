@@ -270,3 +270,63 @@ def test_cli_negative_count_errors_and_zero_count_fails_cleanly(
     assert not reset_env["pending"].exists()
     assert not reset_env["log"].exists()
     assert not reset_env["archives"].exists()
+
+
+@pytest.mark.parametrize("failing_destination", ["pending.json", "learn_log.json"])
+def test_failed_second_or_third_replace_restores_all_state_files(
+    reset_env: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    failing_destination: str,
+) -> None:
+    """A partial replace rolls back already-replaced files and leaves no temp files."""
+    reset_env["kb"].write_text('[{"id": "old_kb"}]\n', encoding="utf-8")
+    reset_env["pending"].write_text('[{"id": "old_pending"}]\n', encoding="utf-8")
+    reset_env["log"].write_text('[{"id": "old_log"}]\n', encoding="utf-8")
+    originals = {
+        path: path.read_text(encoding="utf-8")
+        for path in (reset_env["kb"], reset_env["pending"], reset_env["log"])
+    }
+
+    real_replace = reset_module.os.replace
+    failure = {"used": False}
+
+    def fail_selected_replace(src: Any, dst: Any) -> None:
+        dst_path = Path(dst)
+        if (
+            not failure["used"]
+            and dst_path.name == failing_destination
+            and dst_path.parent == reset_env["data_dir"]
+        ):
+            failure["used"] = True
+            raise OSError(f"simulated replace failure for {failing_destination}")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(reset_module.os, "replace", fail_selected_replace)
+
+    with pytest.raises(
+        OSError, match=f"simulated replace failure for {failing_destination}"
+    ):
+        reset_module.reset_demo_state(
+            archive=True, archive_dir=reset_env["archives"]
+        )
+
+    assert failure["used"] is True
+    for path, original in originals.items():
+        assert path.read_text(encoding="utf-8") == original
+    for path in originals:
+        assert list(path.parent.glob(f".{path.name}.*.tmp")) == []
+
+
+def test_default_archive_dir_uses_configured_constant(
+    reset_env: dict[str, Path],
+) -> None:
+    """Omitting archive_dir resolves the current DEFAULT_ARCHIVE_DIR setting."""
+    reset_env["kb"].write_text('[{"id": "old_kb"}]\n', encoding="utf-8")
+
+    result = reset_module.reset_demo_state(archive=True)
+
+    assert result["status"] == "ok"
+    assert set(result["archived_files"]) == {"kb.json"}
+    archived = Path(result["archived_files"]["kb.json"])
+    assert archived.parent == reset_env["archives"]
+    assert archived.read_text(encoding="utf-8") == '[{"id": "old_kb"}]\n'

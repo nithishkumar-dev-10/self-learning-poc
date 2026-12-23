@@ -248,6 +248,68 @@ def test_approve_rolls_back_kb_when_pending_status_save_fails(
     assert Path(config.PENDING_PATH).read_text(encoding="utf-8") == original_pending_text
 
 
+def test_approve_reports_consistency_error_when_kb_rollback_save_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed rollback is never swallowed; the caller gets a consistency error."""
+    pending = kb_store.add_pending(_pending_payload())
+    real_save = kb_store.save_kb
+    save_calls = {"count": 0}
+
+    def save_then_fail_rollback(entries: list[dict[str, Any]]) -> None:
+        save_calls["count"] += 1
+        if save_calls["count"] == 1:
+            real_save(entries)
+            return
+        raise OSError("simulated rollback save failure")
+
+    def fail_pending_save(entries: list[dict[str, Any]]) -> None:
+        raise OSError("simulated pending write failure")
+
+    monkeypatch.setattr(kb_store, "save_kb", save_then_fail_rollback)
+    monkeypatch.setattr(kb_store, "_save_pending_unlocked", fail_pending_save)
+
+    with pytest.raises(
+        RuntimeError, match="Could not approve the pending entry safely"
+    ):
+        kb_store.approve_pending(pending["id"])
+
+    assert save_calls["count"] == 2
+    assert len(kb_store.load_kb()) == 1
+    stored = kb_store.list_pending()
+    assert len(stored) == 1
+    assert stored[0]["status"] == "pending"
+
+
+def test_approve_reports_consistency_error_when_rollback_leaves_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even a non-raising rollback is verified; a leaked entry raises clearly."""
+    pending = kb_store.add_pending(_pending_payload())
+    real_save = kb_store.save_kb
+    save_calls = {"count": 0}
+
+    def save_then_noop_rollback(entries: list[dict[str, Any]]) -> None:
+        save_calls["count"] += 1
+        if save_calls["count"] == 1:
+            real_save(entries)
+
+    def fail_pending_save(entries: list[dict[str, Any]]) -> None:
+        raise OSError("simulated pending write failure")
+
+    monkeypatch.setattr(kb_store, "save_kb", save_then_noop_rollback)
+    monkeypatch.setattr(kb_store, "_save_pending_unlocked", fail_pending_save)
+
+    with pytest.raises(
+        RuntimeError, match="Could not approve the pending entry safely"
+    ):
+        kb_store.approve_pending(pending["id"])
+
+    assert save_calls["count"] == 2
+    assert len(kb_store.load_kb()) == 1
+    assert kb_store.list_pending()[0]["status"] == "pending"
+
+
 def test_reject_preserves_every_original_pending_field() -> None:
     """Rejection keeps the full audit record and only adds status/reason."""
     pending = kb_store.add_pending(_pending_payload())
@@ -325,6 +387,7 @@ def test_learn_blank_question_logs_failed_without_side_effects(
 )
 def test_learn_failure_at_each_pipeline_boundary_closes_run_without_writes(
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     failing_step: str,
     expected_boundary: str,
 ) -> None:
@@ -346,15 +409,21 @@ def test_learn_failure_at_each_pipeline_boundary_closes_run_without_writes(
 
     result = learner.learn(QUESTION, bot_reply=FALLBACK)
 
+    raw_detail = f"simulated {failing_step} failure"
     assert result["decision"] == "failed"
     assert expected_boundary in result["reason"]
-    assert f"simulated {failing_step} failure" in result["reason"]
+    assert "RuntimeError (details hidden; check server log)" in result["reason"]
+    assert raw_detail not in result["reason"]
+    assert "Traceback" not in result["reason"]
+    captured = capsys.readouterr()
+    assert raw_detail in captured.err
     assert kb_store.load_kb() == []
     assert kb_store.list_pending() == []
     runs = pipeline_log.get_log()
     assert len(runs) == 1
     assert runs[0]["decision"] == "failed"
     assert runs[0]["ended_at"]
+    assert raw_detail not in json.dumps(runs[0])
     assert any(step["name"] == "error" for step in runs[0]["steps"])
     key = learner._normalize_question(QUESTION)
     with learner._GUARD_LOCK:
@@ -572,6 +641,157 @@ def test_learn_start_run_corrupt_log_returns_failed_without_writes(
 
     assert result["decision"] == "failed"
     assert "Could not start a pipeline run" in result["reason"]
+    assert "ValueError (details hidden; check server log)" in result["reason"]
+    assert str(log_path) not in result["reason"]
+    assert "{broken log" not in result["reason"]
     assert kb_store.load_kb() == []
     assert kb_store.list_pending() == []
     assert log_path.read_text(encoding="utf-8") == "{broken log"
+
+
+def test_learn_checks_in_flight_guard_before_calling_bot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/learn must not spend a bot call when the question is already in flight."""
+    key = learner._normalize_question(QUESTION)
+    with learner._GUARD_LOCK:
+        learner._IN_FLIGHT.add(key)
+    monkeypatch.setattr(tax_bot, "answer", _fail_if_called)
+    try:
+        result = learner.learn(QUESTION)
+        assert result["decision"] == "ignored_in_flight"
+        with learner._GUARD_LOCK:
+            # A pre-existing in-flight claim belongs to another run and is kept.
+            assert key in learner._IN_FLIGHT
+    finally:
+        with learner._GUARD_LOCK:
+            learner._IN_FLIGHT.discard(key)
+
+
+def test_learn_checks_cooldown_before_calling_bot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """/learn must not spend a bot call for a question in failure cooldown."""
+    key = learner._normalize_question(QUESTION)
+    monkeypatch.setattr(learner, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    monkeypatch.setattr(config, "COOLDOWN_MINUTES", 10)
+    with learner._GUARD_LOCK:
+        learner._FAILED_AT[key] = 1000.0
+    monkeypatch.setattr(tax_bot, "answer", _fail_if_called)
+
+    result = learner.learn(QUESTION)
+
+    assert result["decision"] == "ignored_cooldown"
+    assert "cooldown" in result["reason"].lower()
+    assert kb_store.load_kb() == []
+    assert kb_store.list_pending() == []
+
+
+def test_failed_learn_records_cooldown_before_releasing_in_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Concurrent requests cannot slip between in-flight release and cooldown."""
+    _install_ok_pipeline(monkeypatch, _validation("pending", score=0.72))
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("simulated classification failure")
+
+    monkeypatch.setattr(scope_classifier, "classify", boom)
+    key = learner._normalize_question(QUESTION)
+    release_snapshots: list[tuple[str, bool, bool]] = []
+    real_release = learner._release_in_flight
+
+    def recording_release(key_to_release: str) -> None:
+        with learner._GUARD_LOCK:
+            release_snapshots.append(
+                (
+                    key_to_release,
+                    key_to_release in learner._FAILED_AT,
+                    key_to_release in learner._IN_FLIGHT,
+                )
+            )
+        real_release(key_to_release)
+
+    monkeypatch.setattr(learner, "_release_in_flight", recording_release)
+
+    result = learner.learn(QUESTION, bot_reply=FALLBACK)
+
+    assert result["decision"] == "failed"
+    assert release_snapshots == [(key, True, True)]
+
+
+@pytest.mark.parametrize(
+    "invalid_min_confidence",
+    [float("nan"), float("inf"), float("-inf"), -0.1, 1.1],
+)
+def test_invalid_scope_min_confidence_falls_back_to_finite_default(
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_min_confidence: float,
+) -> None:
+    """NaN/inf/out-of-range thresholds resolve to the finite 0.7 fallback."""
+    monkeypatch.setattr(config, "SCOPE_MIN_CONFIDENCE", invalid_min_confidence)
+
+    assert learner._scope_min_confidence() == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize(
+    "invalid_min_confidence",
+    [float("nan"), float("inf"), float("-inf"), -0.1, 1.1],
+)
+def test_invalid_scope_min_confidence_still_rejects_low_confidence(
+    monkeypatch: pytest.MonkeyPatch,
+    invalid_min_confidence: float,
+) -> None:
+    """An invalid config threshold cannot fail open for low-confidence questions."""
+    monkeypatch.setattr(config, "SCOPE_MIN_CONFIDENCE", invalid_min_confidence)
+    monkeypatch.setattr(
+        scope_classifier,
+        "classify",
+        lambda question, history=None: {
+            "is_tax": True,
+            "kb_useful": True,
+            "reason": "general",
+            "confidence": 0.5,
+            "clean_question": CLEAN_QUESTION,
+        },
+    )
+    monkeypatch.setattr(research, "research", _fail_if_called)
+
+    result = learner.learn(QUESTION, bot_reply=FALLBACK)
+
+    assert result["decision"] == "ignored_not_useful"
+    assert "below the minimum" in result["reason"]
+    assert kb_store.load_kb() == []
+    assert kb_store.list_pending() == []
+
+
+def test_learn_reason_and_log_redact_raw_exception_details_and_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Raw exception text, secrets, and paths stay in stderr, never in reasons/log."""
+    _install_ok_pipeline(monkeypatch, _validation("pending", score=0.72))
+    raw_detail = "secret-token /private/var/tmp/leaked-kb.json parser details"
+
+    def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError(raw_detail)
+
+    monkeypatch.setattr(research, "research", boom)
+
+    result = learner.learn(QUESTION, bot_reply=FALLBACK)
+
+    assert result["decision"] == "failed"
+    assert "RuntimeError (details hidden; check server log)" in result["reason"]
+    assert raw_detail not in result["reason"]
+    assert "secret-token" not in result["reason"]
+    assert "/private/var/tmp" not in result["reason"]
+    assert "Traceback" not in result["reason"]
+
+    stored_runs = json.dumps(pipeline_log.get_log())
+    assert raw_detail not in stored_runs
+    assert "/private/var/tmp" not in stored_runs
+    assert "secret-token" not in stored_runs
+
+    captured = capsys.readouterr()
+    assert raw_detail in captured.err
+    assert "RuntimeError" in captured.err

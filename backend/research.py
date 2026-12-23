@@ -161,6 +161,18 @@ def _write_cache_unlocked(cache: dict[str, Any]) -> None:
         raise
 
 
+def _positive_int_setting(name: str, default: int) -> int:
+    """Read a positive integer config setting safely, falling back on bad values."""
+    raw_value = getattr(config, name, default)
+    if isinstance(raw_value, bool):
+        return default
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return value if value > 0 else default
+
+
 def _call_tavily(query: str) -> list[dict[str, str]] | None:
     """Call Tavily and return cleaned trusted results, or None if the call failed.
 
@@ -188,8 +200,8 @@ def _call_tavily(query: str) -> list[dict[str, str]] | None:
         # No trusted domains means no result can ever pass the allowlist.
         return None
 
-    max_results = int(getattr(config, "MAX_SOURCES", 4))
-    max_chars = int(getattr(config, "MAX_SOURCE_CHARS", 4000))
+    max_results = _positive_int_setting("MAX_SOURCES", 4)
+    max_chars = _positive_int_setting("MAX_SOURCE_CHARS", 4000)
 
     try:
         client = TavilyClient(api_key=api_key)
@@ -262,7 +274,12 @@ def research(query: str) -> list[dict[str, str]]:
 
     # Cache miss: call the web. The network call happens outside the lock so
     # other readers are not blocked for the entire Tavily request.
-    results = _call_tavily(query)
+    try:
+        results = _call_tavily(query)
+    except Exception as exc:
+        # Fail safe on unexpected helper errors and never cache the failure.
+        print(f"Research skipped: Tavily helper failed ({type(exc).__name__}).")
+        return []
     if results is None:
         # Failure or missing key: return [] and leave the cache unchanged.
         return []
