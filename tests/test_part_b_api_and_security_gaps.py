@@ -616,13 +616,13 @@ def test_unknown_route_returns_404(client: TestClient) -> None:
     assert response.status_code == 404
 
 
-def test_root_returns_clean_404_before_frontend_exists(
+def test_root_returns_clean_404_before_frontend_is_built(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """GET / fails cleanly with 404 when frontend/index.html is not built yet."""
-    monkeypatch.setattr(main_module, "FRONTEND_DIR", tmp_path)
+    """GET / fails cleanly with 404 when frontend/dist/index.html is not built yet."""
+    monkeypatch.setattr(main_module, "FRONTEND_DIST_DIR", tmp_path)
 
     response = client.get("/")
 
@@ -631,18 +631,31 @@ def test_root_returns_clean_404_before_frontend_exists(
     assert "Traceback" not in response.text
 
 
-def test_root_serves_frontend_index_when_present(
+def test_root_serves_built_frontend_index_when_present(
     client: TestClient,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """GET / serves frontend/index.html as HTML for same-origin Step 10 UI."""
+    """GET / serves frontend/dist/index.html as HTML for same-origin Step 10 UI."""
     index_path = tmp_path / "index.html"
     index_path.write_text("<h1>Tax demo</h1>", encoding="utf-8")
-    monkeypatch.setattr(main_module, "FRONTEND_DIR", tmp_path)
+    monkeypatch.setattr(main_module, "FRONTEND_DIST_DIR", tmp_path)
 
     response = client.get("/")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert response.text == "<h1>Tax demo</h1>"
+
+
+def test_root_serves_index_after_npm_build(client: TestClient) -> None:
+    """GET / serves the real Vite build as 200 text/html once frontend is built."""
+    built_index = main_module.FRONTEND_DIST_DIR / "index.html"
+    if not built_index.is_file():
+        pytest.skip("Run `npm run build` inside frontend/ to create the build.")
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert '<div id="root"></div>' in response.text

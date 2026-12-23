@@ -688,10 +688,11 @@ export default function App() {
           );
         }
         const learning = toLearningSummary(payload.learning);
+        const answer = payload.answer;
         const refreshedKb = await refreshKb();
         const citations = findCitations(
           question,
-          payload.answer,
+          answer,
           refreshedKb ?? kb,
         );
         await Promise.allSettled([refreshPending(), refreshLog(false)]);
@@ -700,7 +701,7 @@ export default function App() {
           {
             id: nextMessageId(),
             role: "assistant",
-            text: payload.answer,
+            text: answer,
             mode: "auto",
             learning,
             citations,
@@ -714,13 +715,14 @@ export default function App() {
             "The backend returned an unexpected chat response. Please check the server log.",
           );
         }
-        const citations = findCitations(question, payload.answer, kb);
+        const answer = payload.answer;
+        const citations = findCitations(question, answer, kb);
         setMessages((current) => [
           ...current,
           {
             id: nextMessageId(),
             role: "assistant",
-            text: payload.answer,
+            text: answer,
             mode: "raw",
             learning: null,
             citations,
