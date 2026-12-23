@@ -87,3 +87,6 @@ MAX_CALLS_PER_RUN: int = 8
 
 # Minimum minutes to wait before retrying a failed question so quotas are not wasted.
 COOLDOWN_MINUTES: int = 10
+
+# Maximum seconds a single Part B learning run may take before it stops safely.
+RUN_TIME_LIMIT_SECONDS: int = 120
