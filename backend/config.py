@@ -59,10 +59,15 @@ SCOPE_MIN_CONFIDENCE: float = 0.7
 MAX_HISTORY: int = 6
 
 # Official websites allowed for Part B web research; checked in code even if search filters them.
+# www hostnames are listed explicitly because research.py requires an exact hostname match
+# (a subdomain is allowed only when it is named here after you verify it is official).
 TRUSTED_DOMAINS: list[str] = [
     "incometax.gov.in",
+    "www.incometax.gov.in",
     "incometaxindia.gov.in",
+    "www.incometaxindia.gov.in",
     "indiacode.nic.in",
+    "www.indiacode.nic.in",
 ]
 
 # Maximum number of web pages to keep per research query (recommended range: 3 to 5).
