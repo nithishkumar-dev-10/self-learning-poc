@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel
 
-from backend import kb_store, tax_bot
+from backend import gap_detector, kb_store, learner, pipeline_log, tax_bot
 
 # Allowed values for the added_by field per project data contract.
 ALLOWED_ADDED_BY: tuple[str, ...] = ("seed", "auto", "human")
@@ -31,6 +31,62 @@ class KBCreateRequest(BaseModel):
     content: str
     sources: list[str]
     added_by: str
+
+
+class ChatAutoRequest(BaseModel):
+    """Request body for POST /chat-auto with an optional chat history."""
+
+    question: str
+    history: list[dict[str, Any]] | None = None
+
+
+class LearnRequest(BaseModel):
+    """Request body for POST /learn with an optional chat history."""
+
+    question: str
+    history: list[dict[str, Any]] | None = None
+
+
+class RejectRequest(BaseModel):
+    """Optional body for rejecting a pending item, with an optional reason."""
+
+    reason: str | None = None
+
+
+class LearningInfo(BaseModel):
+    """Shape of the learning summary returned inside POST /chat-auto."""
+
+    triggered: bool
+    decision: str | None = None
+    reason: str | None = None
+    new_answer: str | None = None
+
+
+class ChatAutoResponse(BaseModel):
+    """Response body for POST /chat-auto: the bot reply plus learning info."""
+
+    answer: str
+    learning: LearningInfo
+
+
+class LearnResponse(BaseModel):
+    """Response body for POST /learn: the learner's run summary."""
+
+    decision: str
+    reason: str
+    new_answer: str | None = None
+    resolved: bool
+
+
+def _require_question(question: str) -> str:
+    """Strip a question and reject blank input with a clear HTTP 400 error."""
+    cleaned_question = question.strip()
+    if not cleaned_question:
+        raise HTTPException(
+            status_code=400,
+            detail="Question cannot be empty. Please provide a tax-related question.",
+        )
+    return cleaned_question
 
 
 def _generate_next_kb_id(entries: list[dict[str, Any]]) -> str:
@@ -59,13 +115,7 @@ def health_check() -> dict[str, str]:
 @app.post("/chat")
 def chat(request: ChatRequest) -> dict[str, str]:
     """Validate the user's question, call the strict tax bot, and return its answer."""
-    cleaned_question = request.question.strip()
-    if not cleaned_question:
-        # Reject blank or whitespace-only questions before calling the model.
-        raise HTTPException(
-            status_code=400,
-            detail="Question cannot be empty. Please provide a tax-related question.",
-        )
+    cleaned_question = _require_question(request.question)
 
     try:
         reply = tax_bot.answer(cleaned_question)
@@ -145,4 +195,176 @@ def create_kb_entry(request: KBCreateRequest) -> dict[str, Any]:
         raise HTTPException(
             status_code=500,
             detail="Could not save the knowledge base entry right now. Please try again later.",
+        ) from exc
+
+
+def _pending_http_error(exc: ValueError) -> HTTPException:
+    """Map kb_store pending ValueError messages to clean HTTP 404/409/400 errors."""
+    message = str(exc)
+    lower_message = message.lower()
+    if "was not found" in lower_message:
+        return HTTPException(status_code=404, detail=message)
+    if "status is" in lower_message or "duplicate" in lower_message:
+        # Already approved/rejected, or a duplicate topic/content conflict.
+        return HTTPException(status_code=409, detail=message)
+    return HTTPException(status_code=400, detail=message)
+
+
+@app.post("/chat-auto", response_model=ChatAutoResponse)
+def chat_auto(request: ChatAutoRequest) -> ChatAutoResponse:
+    """Ask the strict bot; if it gives the fallback, run the learning pipeline."""
+    cleaned_question = _require_question(request.question)
+
+    try:
+        reply = tax_bot.answer(cleaned_question)
+    except Exception as exc:
+        print(f"Error in POST /chat-auto ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Sorry, the chatbot could not process your request right now. Please try again later.",
+        ) from exc
+
+    try:
+        # Only a fallback reply means the bot has a knowledge gap worth learning.
+        if not gap_detector.is_gap(reply):
+            return ChatAutoResponse(
+                answer=reply,
+                learning=LearningInfo(
+                    triggered=False,
+                    decision=None,
+                    reason="The bot reply was not the fallback message, so learning was not triggered.",
+                    new_answer=None,
+                ),
+            )
+
+        # Keep the operation synchronous for Step 9; learner.learn fails safely.
+        summary = learner.learn(
+            cleaned_question,
+            bot_reply=reply,
+            history=request.history,
+        )
+        if not isinstance(summary, dict):
+            raise ValueError("Learner returned an unexpected summary instead of a dictionary.")
+
+        return ChatAutoResponse(
+            answer=reply,
+            learning=LearningInfo(
+                triggered=True,
+                decision=str(summary.get("decision", "failed")),
+                reason=str(summary.get("reason", "")),
+                new_answer=(
+                    summary.get("new_answer")
+                    if summary.get("new_answer") is None
+                    or isinstance(summary.get("new_answer"), str)
+                    else str(summary.get("new_answer"))
+                ),
+            ),
+        )
+    except Exception as exc:
+        print(f"Error in POST /chat-auto learning ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="The chatbot answered, but the learning step could not finish. Please check the server log.",
+        ) from exc
+
+
+@app.post("/learn", response_model=LearnResponse)
+def learn_question(request: LearnRequest) -> LearnResponse:
+    """Run the learning pipeline manually for testing and return its summary."""
+    cleaned_question = _require_question(request.question)
+
+    try:
+        summary = learner.learn(cleaned_question, history=request.history)
+        if not isinstance(summary, dict):
+            raise ValueError("Learner returned an unexpected summary instead of a dictionary.")
+
+        return LearnResponse(
+            decision=str(summary.get("decision", "failed")),
+            reason=str(summary.get("reason", "")),
+            new_answer=(
+                summary.get("new_answer")
+                if summary.get("new_answer") is None
+                or isinstance(summary.get("new_answer"), str)
+                else str(summary.get("new_answer"))
+            ),
+            resolved=bool(summary.get("resolved", False)),
+        )
+    except Exception as exc:
+        print(f"Error in POST /learn ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not run the learning pipeline right now. Please check the server log.",
+        ) from exc
+
+
+@app.get("/log")
+def get_pipeline_log() -> list[dict[str, Any]]:
+    """Return every pipeline run from data/learn_log.json."""
+    try:
+        return pipeline_log.get_log()
+    except Exception as exc:
+        print(f"Error in GET /log ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not load the pipeline log right now. Please check data/learn_log.json.",
+        ) from exc
+
+
+@app.get("/pending")
+def get_pending() -> list[dict[str, Any]]:
+    """Return every item in the human review queue from data/pending.json."""
+    try:
+        return kb_store.list_pending()
+    except Exception as exc:
+        print(f"Error in GET /pending ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not load the pending review queue right now. Please check data/pending.json.",
+        ) from exc
+
+
+@app.post("/pending/{pending_id}/approve")
+def approve_pending_item(pending_id: str) -> dict[str, Any]:
+    """Approve a pending item and move it into the knowledge base."""
+    try:
+        return kb_store.approve_pending(pending_id)
+    except (kb_store.KBLoadError, kb_store.PendingLoadError) as exc:
+        print(f"Error in POST /pending/{{pending_id}}/approve ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not read the knowledge base or pending queue. Please check the data files.",
+        ) from exc
+    except ValueError as exc:
+        raise _pending_http_error(exc) from exc
+    except Exception as exc:
+        print(f"Error in POST /pending/{{pending_id}}/approve ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not approve that pending item right now. Please try again later.",
+        ) from exc
+
+
+@app.post("/pending/{pending_id}/reject")
+def reject_pending_item(
+    pending_id: str,
+    request: RejectRequest | None = None,
+) -> dict[str, Any]:
+    """Reject a pending item, optionally recording a human reason."""
+    reason = request.reason if request is not None and request.reason is not None else ""
+
+    try:
+        return kb_store.reject_pending(pending_id, reason=reason)
+    except (kb_store.KBLoadError, kb_store.PendingLoadError) as exc:
+        print(f"Error in POST /pending/{{pending_id}}/reject ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not read the knowledge base or pending queue. Please check the data files.",
+        ) from exc
+    except ValueError as exc:
+        raise _pending_http_error(exc) from exc
+    except Exception as exc:
+        print(f"Error in POST /pending/{{pending_id}}/reject ({type(exc).__name__})")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not reject that pending item right now. Please try again later.",
         ) from exc
