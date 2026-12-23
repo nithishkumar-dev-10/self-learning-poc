@@ -1,10 +1,12 @@
 # Starts the FastAPI web app and defines all API endpoints.
 
 from datetime import datetime, timezone
+from pathlib import Path
 import re
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from backend import gap_detector, kb_store, learner, pipeline_log, tax_bot
@@ -12,8 +14,40 @@ from backend import gap_detector, kb_store, learner, pipeline_log, tax_bot
 # Allowed values for the added_by field per project data contract.
 ALLOWED_ADDED_BY: tuple[str, ...] = ("seed", "auto", "human")
 
+# Folder where Step 10's React/Vite frontend lives.
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+# Vite writes the production build (index.html and hashed assets) here.
+FRONTEND_DIST_DIR = FRONTEND_DIR / "dist"
+
 # Create the main FastAPI application instance that uvicorn will serve.
 app = FastAPI(title="Tax Chatbot API")
+
+
+@app.get("/", include_in_schema=False)
+def serve_frontend() -> FileResponse:
+    """Serve the built Step 10 single-page UI when frontend/dist/index.html exists."""
+    index_path = FRONTEND_DIST_DIR / "index.html"
+    if not index_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Frontend is not available yet. Run `npm run build` inside frontend/.",
+        )
+    return FileResponse(index_path)
+
+
+@app.get("/assets/{asset_path:path}", include_in_schema=False)
+def serve_frontend_asset(asset_path: str) -> FileResponse:
+    """Serve hashed Vite assets from frontend/dist/assets without path traversal."""
+    assets_dir = (FRONTEND_DIST_DIR / "assets").resolve()
+    try:
+        target = (assets_dir / asset_path).resolve()
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="Frontend asset not found.") from exc
+
+    if not target.is_relative_to(assets_dir) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Frontend asset not found.")
+    return FileResponse(target)
 
 
 class ChatRequest(BaseModel):

@@ -301,6 +301,10 @@ def add_entry(entry: dict[str, Any]) -> dict[str, Any]:
     with _WRITE_LOCK:
         # Re-read from disk so duplicate checking sees the latest saved entries.
         entries = load_kb()
+        duplicate_message = _find_duplicate(entries, entry["topic"], entry["content"])
+        if duplicate_message:
+            raise ValueError(duplicate_message)
+
         existing_ids = {item.get("id") for item in entries}
         if entry["id"] in existing_ids:
             raise ValueError(
@@ -472,12 +476,35 @@ def approve_pending(pending_id: str) -> dict[str, Any]:
             updated_pending[target_index] = {**target, "status": "approved"}
             try:
                 _save_pending_unlocked(updated_pending)
-            except Exception:
+            except Exception as pending_exc:
                 # Roll back the KB write if saving the queue status failed.
+                rollback_error: Exception | None = None
                 try:
                     save_kb(previous_kb_entries)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    rollback_error = exc
+
+                rollback_verified = rollback_error is None
+                if rollback_verified:
+                    try:
+                        current_kb = load_kb()
+                    except Exception as exc:
+                        rollback_error = exc
+                        rollback_verified = False
+                    else:
+                        if any(
+                            str(item.get("id", "")) == new_kb_entry["id"]
+                            for item in current_kb
+                        ):
+                            rollback_verified = False
+
+                if not rollback_verified:
+                    raise RuntimeError(
+                        "Could not approve the pending entry safely: saving the pending "
+                        "status failed and the knowledge base rollback could not be "
+                        "confirmed. Check the knowledge base and pending queue before "
+                        "trying again."
+                    ) from pending_exc
                 raise
 
             return new_kb_entry
