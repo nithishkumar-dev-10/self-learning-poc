@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 
 import { ApiError, apiGet, apiPost, errorMessage } from "./api";
-import { findCitations, safeSourceLinks, sourceShelf } from "./citations";
+import { findCitations, sourceShelf, uniqueSourceDomains } from "./citations";
 import KnowledgeRing from "./KnowledgeRing";
 import type {
   ChatMode,
@@ -14,8 +14,17 @@ import type {
   RingCounts,
 } from "./types";
 
+type Page = "chat" | "pipeline" | "knowledge";
+
 const EXPECTED_SEED_COUNT = 12;
-const POLL_INTERVAL_MS = 1100;
+const FALLBACK_MESSAGE =
+  "Sorry, I don't have enough information to answer that. I can only answer tax-related questions covered in my knowledge base.";
+
+const PAGE_TABS: Array<{ id: Page; label: string }> = [
+  { id: "chat", label: "Chat" },
+  { id: "pipeline", label: "Pipeline Trace" },
+  { id: "knowledge", label: "Knowledge & Queue" },
+];
 
 const STARTER_QUESTIONS = [
   "What is the TDS rate on rent under Section 194-I?",
@@ -28,10 +37,10 @@ const RING_LEGEND: Array<{
   label: string;
   note: string;
 }> = [
-  { key: "seed", label: "Seed", note: "hand-written" },
-  { key: "auto", label: "Auto", note: "learner-added" },
-  { key: "pending", label: "Pending", note: "waiting review" },
-  { key: "verified", label: "Verified", note: "human-signed" },
+  { key: "seed", label: "Seed", note: "Seeded" },
+  { key: "auto", label: "Auto", note: "Auto-added" },
+  { key: "pending", label: "Pending", note: "In review" },
+  { key: "verified", label: "Verified", note: "Human-signed" },
 ];
 
 const STEP_LABELS: Record<string, string> = {
@@ -57,6 +66,7 @@ interface ChatMessage {
   mode: ChatMode;
   learning: LearningSummary | null;
   citations: Citation[];
+  learnedSources?: Array<{ url: string; host: string }>;
 }
 
 interface BusyPending {
@@ -248,26 +258,35 @@ function stepLabel(name: string): string {
 function BrandMark() {
   return (
     <span className="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 48 48" width="40" height="40" focusable="false">
-        <rect x="1" y="1" width="46" height="46" rx="14" fill="#10261b" />
+      <svg viewBox="0 0 48 48" width="42" height="42" focusable="false">
+        <rect
+          x="1"
+          y="1"
+          width="46"
+          height="46"
+          rx="12"
+          fill="var(--text)"
+          stroke="var(--primary)"
+          strokeWidth="1.5"
+        />
         <path
           d="M24 10c8.2 4.8 11.4 11.6 8.6 20.4-8.4.2-13.3-4.9-13.3-13.2 0-2.9 1.4-5.4 4.7-7.2Z"
-          fill="#9ed3b3"
+          fill="var(--accent)"
         />
         <path
           d="M13 36.5h22M15.5 40h17"
-          stroke="#e6f2ea"
+          stroke="var(--surface)"
           strokeWidth="1.6"
           strokeLinecap="round"
-          opacity="0.8"
+          opacity="0.85"
         />
         <path
           d="M24 30c.4-5.2 2.8-9.4 7-12.5"
-          stroke="#10261b"
+          stroke="var(--surface)"
           strokeWidth="1.2"
           strokeLinecap="round"
           fill="none"
-          opacity="0.55"
+          opacity="0.75"
         />
       </svg>
     </span>
@@ -390,45 +409,65 @@ function AddedByBadge({ addedBy }: { addedBy: string }) {
   return <span className="badge badge-neutral">{addedBy || "unknown"}</span>;
 }
 
-function OutcomeCard({ learning }: { learning: LearningSummary | null }) {
-  if (!learning) {
-    return (
-      <div className="outcome-card outcome-neutral">
-        <div className="outcome-head">
-          <span className="eyebrow">Learning outcome</span>
-          <span className="badge badge-neutral">awaiting prompt</span>
-        </div>
-        <p className="outcome-reason">
-          In Chat-Auto, this stamps triggered, decision, and reason whenever the
-          bot falls back.
-        </p>
-      </div>
-    );
+function LearningNote({ message }: { message: ChatMessage }) {
+  const learning = message.learning;
+  if (!learning?.triggered) {
+    return null;
   }
 
-  const triggered = Boolean(learning.triggered);
-  const tone = decisionTone(learning.decision);
-
-  return (
-    <div className={`outcome-card outcome-${tone}`}>
-      <div className="outcome-head">
-        <span className="eyebrow">Learning outcome</span>
-        <span className={`badge ${triggered ? "badge-accent" : "badge-neutral"}`}>
-          {triggered ? "triggered" : "not triggered"}
+  const decision = learning.decision;
+  if (decision === "added") {
+    const links = message.learnedSources ?? [];
+    return (
+      <p className="learning-note learning-note-added">
+        <span className="learning-check" aria-hidden="true">
+          ✓
         </span>
-        <span className={`badge badge-${tone}`}>
-          {learning.decision ? `decision: ${learning.decision}` : "decision: none"}
+        <span>
+          Learned from{" "}
+          {links.length > 0
+            ? links.map((link, index) => (
+                <span key={link.url}>
+                  {index > 0 ? ", " : ""}
+                  <a
+                    className="learning-source"
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={link.url}
+                  >
+                    {link.host}
+                  </a>
+                </span>
+              ))
+            : "a trusted source"}
+          . Ask again to get the answer.
         </span>
-      </div>
-      {learning.reason && <p className="outcome-reason">{learning.reason}</p>}
-      {learning.new_answer && (
-        <div className="reask-note">
-          <span className="eyebrow">Bot after learning</span>
-          <p>{learning.new_answer}</p>
-        </div>
-      )}
-    </div>
-  );
+      </p>
+    );
+  }
+  if (decision === "queued") {
+    return (
+      <p className="learning-note">
+        Sent for review. I can answer once it’s approved.
+      </p>
+    );
+  }
+  if (
+    decision === "rejected" ||
+    decision === "failed" ||
+    decision === "no_sources"
+  ) {
+    return <p className="learning-note">I couldn’t learn this one.</p>;
+  }
+  if (
+    !decision ||
+    decision === "not_gap" ||
+    decision.startsWith("ignored")
+  ) {
+    return null;
+  }
+  return <p className="learning-note">I couldn’t learn this one.</p>;
 }
 
 function CitationLinks({
@@ -462,8 +501,41 @@ function CitationLinks({
   );
 }
 
+function MessageSources({ citations }: { citations: Citation[] }) {
+  const visible: Citation[] = [];
+  const seenHosts = new Set<string>();
+  for (const citation of citations) {
+    const key = (citation.host || citation.url).toLowerCase();
+    if (seenHosts.has(key)) {
+      continue;
+    }
+    seenHosts.add(key);
+    visible.push(citation);
+  }
+  if (visible.length === 0) {
+    return null;
+  }
+  return (
+    <div className="message-sources" aria-label="Answer sources">
+      {visible.map((citation) => (
+        <a
+          key={citation.url}
+          className="message-source"
+          href={citation.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`${citation.note} · ${citation.url}`}
+        >
+          <span>{citation.host || "source"}</span>
+          <ExternalIcon />
+        </a>
+      ))}
+    </div>
+  );
+}
+
 function EntrySources({ urls }: { urls: string[] }) {
-  const links = safeSourceLinks(urls);
+  const links = uniqueSourceDomains(urls);
   if (links.length === 0) {
     return null;
   }
@@ -487,9 +559,12 @@ function EntrySources({ urls }: { urls: string[] }) {
 }
 
 export default function App() {
+  const [page, setPage] = useState<Page>("chat");
+
   const [kb, setKb] = useState<KBEntry[]>([]);
   const [pending, setPending] = useState<PendingEntry[]>([]);
   const [runs, setRuns] = useState<PipelineRun[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
 
   const [kbLoading, setKbLoading] = useState(true);
   const [pendingLoading, setPendingLoading] = useState(true);
@@ -510,6 +585,7 @@ export default function App() {
 
   const messageIdRef = useRef(0);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const kbIdsRef = useRef<Set<string>>(new Set());
 
   const nextMessageId = () => {
     messageIdRef.current += 1;
@@ -521,6 +597,7 @@ export default function App() {
       const data = await apiGet<unknown>("/kb");
       const entries = toKBEntries(data);
       setKb(entries);
+      kbIdsRef.current = new Set(entries.map((entry) => entry.id));
       setKbError(null);
       return entries;
     } catch (err) {
@@ -573,26 +650,19 @@ export default function App() {
   }, [refreshKb, refreshPending, refreshLog]);
 
   useEffect(() => {
-    if (!isSending || mode !== "auto") {
-      return;
+    if (page === "pipeline") {
+      void refreshLog(false);
+    } else if (page === "knowledge") {
+      void refreshKb();
+      void refreshPending();
     }
-    const kickoff = window.setTimeout(() => {
-      void refreshLog(true);
-    }, 180);
-    const timer = window.setInterval(() => {
-      void refreshLog(true);
-    }, POLL_INTERVAL_MS);
-    return () => {
-      window.clearTimeout(kickoff);
-      window.clearInterval(timer);
-    };
-  }, [isSending, mode, refreshLog]);
+  }, [page, refreshKb, refreshPending, refreshLog]);
 
   useEffect(() => {
-    if (messages.length > 0 || isSending) {
+    if (page === "chat" && (messages.length > 0 || isSending)) {
       threadEndRef.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [messages, isSending]);
+  }, [messages, isSending, page]);
 
   const seedCount = useMemo(
     () => kb.filter((entry) => entry.added_by === "seed").length,
@@ -619,33 +689,32 @@ export default function App() {
     verified: verifiedCount,
   };
 
-  const latestAssistant = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === "assistant") {
-        return messages[index];
-      }
-    }
-    return null;
-  }, [messages]);
+  const vaultCitations = useMemo(() => sourceShelf(kb, 3), [kb]);
 
-  const chatCitations = latestAssistant
-    ? latestAssistant.citations
-    : sourceShelf(kb, 3);
-
-  const selectedRun = useMemo(() => {
-    if (runs.length === 0) {
-      return null;
-    }
+  const activeRun = useMemo(() => {
     for (let index = runs.length - 1; index >= 0; index -= 1) {
       if (!runs[index].ended_at) {
         return runs[index];
       }
     }
-    return runs[runs.length - 1];
+    return null;
   }, [runs]);
 
-  const isWatchingLive = isSending && mode === "auto";
-  const runActive = Boolean(selectedRun && !selectedRun.ended_at);
+  const fallbackRun = activeRun ?? (runs.length > 0 ? runs[runs.length - 1] : null);
+
+  const selectedRun = useMemo(() => {
+    if (selectedRunId) {
+      const match = runs.find((run) => run.run_id === selectedRunId);
+      if (match) {
+        return match;
+      }
+    }
+    return fallbackRun;
+  }, [runs, selectedRunId, fallbackRun]);
+
+  const runsNewestFirst = useMemo(() => [...runs].reverse(), [runs]);
+
+  const runActive = Boolean(activeRun);
 
   const ask = async (overrideQuestion?: string) => {
     const question = (overrideQuestion ?? draft).trim();
@@ -653,6 +722,7 @@ export default function App() {
       return;
     }
 
+    const beforeKbIds = new Set(kbIdsRef.current);
     const history = messages.slice(-6).map((message) => ({
       role: message.role,
       content: message.text,
@@ -677,6 +747,7 @@ export default function App() {
 
     try {
       if (mode === "auto") {
+        setSelectedRunId(null);
         const response = await apiPost<unknown>("/chat-auto", {
           question,
           history,
@@ -689,22 +760,42 @@ export default function App() {
         }
         const learning = toLearningSummary(payload.learning);
         const answer = payload.answer;
+        const isFallback = learning.triggered || answer === FALLBACK_MESSAGE;
+        const displayText = isFallback ? FALLBACK_MESSAGE : answer;
         const refreshedKb = await refreshKb();
-        const citations = findCitations(
-          question,
-          answer,
-          refreshedKb ?? kb,
-        );
+        const currentKb = refreshedKb ?? kb;
+        const citations = isFallback
+          ? []
+          : findCitations(question, displayText, currentKb);
+
+        let learnedSources: Array<{ url: string; host: string }> = [];
+        if (learning.triggered && learning.decision === "added") {
+          const newAutoEntries = currentKb.filter(
+            (entry) =>
+              entry.added_by === "auto" &&
+              (!beforeKbIds.has(entry.id) || beforeKbIds.size === 0),
+          );
+          const latestEntry = [...newAutoEntries].sort((a, b) => {
+            const aTime = a.added_at ? Date.parse(a.added_at) : 0;
+            const bTime = b.added_at ? Date.parse(b.added_at) : 0;
+            return bTime - aTime;
+          })[0];
+          if (latestEntry) {
+            learnedSources = uniqueSourceDomains(latestEntry.sources);
+          }
+        }
+
         await Promise.allSettled([refreshPending(), refreshLog(false)]);
         setMessages((current) => [
           ...current,
           {
             id: nextMessageId(),
             role: "assistant",
-            text: answer,
+            text: displayText,
             mode: "auto",
             learning,
             citations,
+            learnedSources,
           },
         ]);
       } else {
@@ -716,7 +807,8 @@ export default function App() {
           );
         }
         const answer = payload.answer;
-        const citations = findCitations(question, answer, kb);
+        const isFallback = answer === FALLBACK_MESSAGE;
+        const citations = isFallback ? [] : findCitations(question, answer, kb);
         setMessages((current) => [
           ...current,
           {
@@ -730,8 +822,26 @@ export default function App() {
         ]);
       }
     } catch (err) {
-      setChatError(errorMessage(err));
+      const message = errorMessage(err);
+      setChatError(message);
       if (mode === "auto") {
+        setMessages((current) => [
+          ...current,
+          {
+            id: nextMessageId(),
+            role: "assistant",
+            text: FALLBACK_MESSAGE,
+            mode: "auto",
+            learning: {
+              triggered: true,
+              decision: "failed",
+              reason: message,
+              new_answer: null,
+            },
+            citations: [],
+            learnedSources: [],
+          },
+        ]);
         void refreshLog(true);
       }
     } finally {
@@ -782,39 +892,36 @@ export default function App() {
     }
   };
 
-  const modeSubcopy =
-    mode === "auto"
-      ? "The strict bot answers from the ledger; a fallback wakes the self-learning loop."
-      : "Raw chat only: answers come straight from the ledger and no learning runs.";
-
   const runTone = decisionTone(selectedRun?.decision);
 
   return (
     <div className="app-shell">
       <header className="topbar">
-        <div className="brand">
-          <BrandMark />
-          <div className="brand-copy">
-            <span className="eyebrow">Self-learning tax desk</span>
+        <div className="header-inner">
+          <button
+            type="button"
+            className="brand"
+            onClick={() => setPage("chat")}
+            aria-label="Tax Ledger — open Chat page"
+          >
+            <BrandMark />
             <span className="brand-name">Tax Ledger</span>
-          </div>
-        </div>
+          </button>
 
-        <div className="topbar-controls">
-          <span
-            className="pill pill-seed tabular"
-            title="Seed entries restored from data/kb.seed.json"
-          >
-            <span className="pill-dot" aria-hidden="true" />
-            Seed <strong>{seedCount}/{EXPECTED_SEED_COUNT}</strong>
-          </span>
-          <span
-            className="pill pill-reminder"
-            title="Before a demo, run: venv/bin/python scripts/reset_demo_state.py"
-          >
-            <RefreshIcon />
-            Reset reminder
-          </span>
+          <nav className="page-tabs" aria-label="Main pages">
+            {PAGE_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`page-tab ${page === tab.id ? "page-tab-active" : ""}`}
+                aria-current={page === tab.id ? "page" : undefined}
+                onClick={() => setPage(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+
           <div className="mode-toggle" role="group" aria-label="Chat mode">
             <button
               type="button"
@@ -836,219 +943,147 @@ export default function App() {
         </div>
       </header>
 
-      <section className="ledger-stage" aria-labelledby="ring-heading">
-        <div className="ring-pad">
-          <KnowledgeRing counts={ringCounts} />
-        </div>
-        <div className="stage-copy">
-          <span className="eyebrow">The knowledge ring</span>
-          <h1 id="ring-heading">
-            A small ledger that knows when it doesn&apos;t know.
-          </h1>
-          <p className="lede">
-            Every fact on the ring is either seed knowledge, auto-learned from
-            trusted sources, waiting for a human signature, or signed off. Move
-            your pointer across the ring to tilt it; hover a seal to inspect its
-            tally.
-          </p>
-          <div className="ring-legend" aria-label="Knowledge ring legend">
-            {RING_LEGEND.map((item) => (
-              <div className="legend-item" key={item.key}>
-                <span className={`dot dot-${item.key}`} aria-hidden="true" />
-                <div className="legend-copy">
-                  <span className="legend-name">{item.label}</span>
-                  <span className="legend-note">{item.note}</span>
+      {page === "chat" && (
+        <main className="page-content chat-page">
+          <section className="chat-column" aria-label="Tax chat">
+            <div className="chat-vault">
+              <div className="chat-vault-head">
+                <div className="chat-vault-title-wrap">
+                  <span className="folio">Ledger vault</span>
+                  <h2 className="chat-vault-title">
+                    Tax Filing &amp; Ledger Vault
+                  </h2>
                 </div>
-                <span className="legend-count tabular">
-                  {ringCounts[item.key]}
+                <span className="ring-badge">
+                  <span className="ring-badge-dot" aria-hidden="true" />
+                  Click a plate
                 </span>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
 
-      <main className="panels">
-        <section className="panel" aria-labelledby="chat-heading">
-          <header className="panel-head">
-            <div>
-              <span className="folio">01 / Chat &amp; citations</span>
-              <h2 id="chat-heading">Ask the strict bot</h2>
-              <p className="panel-sub">{modeSubcopy}</p>
-            </div>
-            <span className="panel-stamp">{mode === "auto" ? "Chat-Auto" : "Raw-Chat"}</span>
-          </header>
-
-          <div className="chip-row" aria-label="Starter tax gap questions">
-            <span className="chip-kicker">Try a gap</span>
-            <div className="chip-list">
-              {STARTER_QUESTIONS.map((question) => (
-                <button
-                  key={question}
-                  type="button"
-                  className="chip"
-                  disabled={isSending}
-                  onClick={() => void ask(question)}
-                >
-                  {question}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="chat-thread" aria-live="polite">
-            {messages.length === 0 && !isSending && (
-              <div className="thread-intro">
-                <div className="welcome-note">
-                  <p className="welcome-title">
-                    A quiet ledger for a careful tax bot.
-                  </p>
-                  <p>
-                    Ask a question above, or pick a gap chip. When the bot says
-                    it doesn&apos;t have enough information, Chat-Auto sends the
-                    question through the learning pipeline.
-                  </p>
-                </div>
-                <OutcomeCard learning={null} />
+              <div className="ring-stage chat-vault-stage">
+                <KnowledgeRing counts={ringCounts} />
               </div>
-            )}
+            </div>
 
-            {messages.map((message) => (
-              <div
-                key={message.id}
-                className={`msg msg-${message.role}`}
-              >
-                <div className="msg-meta">
-                  <span>{message.role === "user" ? "You" : "Tax bot"}</span>
-                  {message.role === "assistant" && (
-                    <span className={`mode-stamp mode-${message.mode}`}>
-                      {message.mode === "auto" ? "Chat-Auto" : "Raw-Chat"}
-                    </span>
-                  )}
-                </div>
-                <div className="bubble">{message.text}</div>
-                {message.role === "assistant" &&
-                  message.mode === "auto" &&
-                  message.learning && (
-                    <OutcomeCard learning={message.learning} />
-                  )}
-                {message.role === "assistant" && message.mode === "raw" && (
-                  <div className="raw-note">
-                    Raw chat · learning skipped for this reply.
+            <div className="chat-thread" aria-live="polite">
+              <div className="chat-thread-inner">
+                {messages.length === 0 && !isSending && (
+                  <div
+                    className="starter-questions"
+                    aria-label="Starter tax questions"
+                  >
+                    {STARTER_QUESTIONS.map((question) => (
+                      <button
+                        key={question}
+                        type="button"
+                        className="starter-question"
+                        onClick={() => void ask(question)}
+                      >
+                        {question}
+                      </button>
+                    ))}
                   </div>
                 )}
+
+                {messages.map((message) => (
+                  <div key={message.id} className={`msg msg-${message.role}`}>
+                    <div className="bubble">{message.text}</div>
+                    {message.role === "assistant" &&
+                      message.citations.length > 0 && (
+                        <MessageSources citations={message.citations} />
+                      )}
+                    {message.role === "assistant" && message.mode === "auto" && (
+                      <LearningNote message={message} />
+                    )}
+                  </div>
+                ))}
+
+                {isSending && (
+                  <div className="chat-status" role="status" aria-live="polite">
+                    <span className="typing-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    <span>
+                      {mode === "auto" ? "Learning…" : "Thinking…"}
+                    </span>
+                  </div>
+                )}
+                <div ref={threadEndRef} />
               </div>
-            ))}
+            </div>
 
-            {isSending && (
-              <div className="msg msg-assistant">
-                <div className="msg-meta">
-                  <span>Tax bot</span>
-                </div>
-                <div className="bubble bubble-typing">
-                  <span className="typing-dots" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                  <span>
-                    {mode === "auto"
-                      ? "Reading the shelves; the learning loop may wake if the answer is missing."
-                      : "Checking the knowledge base…"}
-                  </span>
-                </div>
+            <div className="chat-controls">
+              <div className="chat-controls-inner">
+                {chatError && (
+                  <div className="error-slot">
+                    <ErrorBanner
+                      message={chatError}
+                      onDismiss={() => setChatError(null)}
+                    />
+                  </div>
+                )}
+
+                <form className="composer" onSubmit={handleSubmit}>
+                  <label className="sr-only" htmlFor="question-input">
+                    Tax question
+                  </label>
+                  <div className="composer-box">
+                    <textarea
+                      id="question-input"
+                      value={draft}
+                      onChange={(event) => setDraft(event.target.value)}
+                      onKeyDown={handleComposerKeyDown}
+                      placeholder={
+                        mode === "auto"
+                          ? "Ask a tax question…"
+                          : "Ask the strict tax bot…"
+                      }
+                      rows={2}
+                    />
+                    <button
+                      type="submit"
+                      className="btn btn-primary send-btn"
+                      disabled={isSending || !draft.trim()}
+                    >
+                      <SendIcon />
+                      <span>
+                        {isSending
+                          ? "Working…"
+                          : mode === "auto"
+                            ? "Ask & learn"
+                            : "Ask bot"}
+                      </span>
+                    </button>
+                  </div>
+                </form>
               </div>
-            )}
-            <div ref={threadEndRef} />
-          </div>
-
-          <div className="citations">
-            <div className="citations-head">
-              <span className="eyebrow">
-                {latestAssistant ? "Citations" : "Source shelf"}
-              </span>
-              <span className="citations-note">validated http(s) links only</span>
             </div>
-            <CitationLinks
-              citations={chatCitations}
-              emptyText={
-                latestAssistant
-                  ? "No matching source on file for that reply yet."
-                  : "No source links on the shelf yet."
-              }
-            />
-          </div>
+          </section>
+        </main>
+      )}
 
-          {chatError && (
-            <div className="error-slot">
-              <ErrorBanner
-                message={chatError}
-                onDismiss={() => setChatError(null)}
-              />
-            </div>
-          )}
-
-          <form className="composer" onSubmit={handleSubmit}>
-            <label className="sr-only" htmlFor="question-input">
-              Tax question
-            </label>
-            <div className="composer-box">
-              <textarea
-                id="question-input"
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                onKeyDown={handleComposerKeyDown}
-                placeholder={
-                  mode === "auto"
-                    ? "Ask a tax question; if the bot falls back, the ledger tries to learn…"
-                    : "Ask the strict tax bot…"
-                }
-                rows={2}
-                aria-describedby="composer-hint"
-              />
-              <button
-                type="submit"
-                className="btn btn-primary send-btn"
-                disabled={isSending || !draft.trim()}
-              >
-                <SendIcon />
-                <span>
-                  {isSending
-                    ? "Working…"
-                    : mode === "auto"
-                      ? "Ask & learn"
-                      : "Ask bot"}
-                </span>
-              </button>
-            </div>
-            <p id="composer-hint" className="composer-hint">
-              {mode === "auto"
-                ? "Auto mode remembers the last 6 messages and runs the learning loop on a fallback."
-                : "Raw mode skips learning and only returns the strict KB answer."}
-            </p>
-          </form>
-        </section>
-
-        <section className="panel" aria-labelledby="pipeline-heading">
-          <header className="panel-head">
+      {page === "pipeline" && (
+        <main className="page-content pipeline-page">
+          <section className="page-heading">
             <div>
-              <span className="folio">02 / Pipeline trace</span>
-              <h2 id="pipeline-heading">Watch it learn</h2>
-              <p className="panel-sub">
-                Polling GET /log while a run is in flight; final verdict settles when
-                the run ends.
+              <span className="folio">Pipeline trace</span>
+              <h1>Run trace.</h1>
+              <p className="page-lede">
+                Inspect every learning run, step by step.
               </p>
             </div>
-            <div className="panel-tools">
+            <div className="page-tools">
               <span
-                className={`status-pill ${isWatchingLive || runActive ? "status-live" : "status-idle"}`}
+                className={`status-pill ${runActive ? "status-live" : "status-idle"}`}
               >
                 <span className="status-dot" aria-hidden="true" />
-                {isWatchingLive ? "Polling /log…" : runActive ? "Run in progress" : "Latest run"}
+                {runActive ? "Run in progress" : "Latest run"}
               </span>
               <button
                 type="button"
-                className="btn btn-ghost btn-small"
+                className="btn btn-ghost"
                 onClick={() => void refreshLog(false)}
                 disabled={logLoading}
               >
@@ -1056,145 +1091,343 @@ export default function App() {
                 {logLoading ? "Refreshing…" : "Refresh"}
               </button>
             </div>
-          </header>
+          </section>
 
-          <div className="pipeline-body">
-            {pipelineError && (
-              <ErrorBanner
-                message={pipelineError}
-                onDismiss={() => setPipelineError(null)}
-              />
-            )}
-
-            {logLoading && !selectedRun && (
-              <p className="loading-note">Reading the trace…</p>
-            )}
-
-            {!logLoading && !selectedRun && !pipelineError && (
-              <div className="empty-state">
-                <p className="empty-title">No runs on the record yet.</p>
-                <p>
-                  Ask a question in Chat-Auto; the trace fills in step by step
-                  while the loop works.
-                </p>
+          <div className="pipeline-layout">
+            <section className="run-history" aria-label="Run history">
+              <div className="sheet-section-head">
+                <div>
+                  <span className="folio">Runs</span>
+                  <h2>Run history</h2>
+                </div>
+                <span className="count-chip tabular">
+                  {runs.length} {runs.length === 1 ? "run" : "runs"}
+                </span>
               </div>
-            )}
 
-            {selectedRun && (
-              <>
-                <div className="run-card">
-                  <div className="run-top">
-                    <code className="run-id">{selectedRun.run_id || "run"}</code>
-                    <span className="run-time tabular">
-                      {selectedRun.started_at ? (
+              {pipelineError && (
+                <ErrorBanner
+                  message={pipelineError}
+                  onDismiss={() => setPipelineError(null)}
+                />
+              )}
+
+              {logLoading && runs.length === 0 && (
+                <p className="loading-note">Reading the trace…</p>
+              )}
+
+              {!logLoading && runs.length === 0 && !pipelineError && (
+                <div className="empty-state compact">
+                  <p className="empty-title">No runs on record yet.</p>
+                  <p>
+                    Ask a gap question in Chat with Chat-Auto selected; runs will
+                    appear here as the loop works.
+                  </p>
+                </div>
+              )}
+
+              {runsNewestFirst.length > 0 && (
+                <div className="run-table-wrap">
+                  <table className="run-table">
+                    <caption className="sr-only">
+                      Pipeline runs, newest first
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Run ID</th>
+                        <th scope="col">Question</th>
+                        <th scope="col">Verdict</th>
+                        <th scope="col">Started</th>
+                        <th scope="col">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {runsNewestFirst.map((run, index) => {
+                        const isSelected = selectedRun?.run_id === run.run_id;
+                        const tone = decisionTone(run.decision);
+                        const selectRun = () => setSelectedRunId(run.run_id);
+                        return (
+                          <tr
+                            key={`${run.run_id}-${index}`}
+                            className={`run-row ${isSelected ? "run-row-active" : ""}`}
+                            tabIndex={0}
+                            onClick={selectRun}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                selectRun();
+                              }
+                            }}
+                          >
+                            <td className="run-cell-id">
+                              <code className="run-id">{run.run_id || "run"}</code>
+                            </td>
+                            <td className="run-cell-question">
+                              {run.question || "(question not recorded)"}
+                            </td>
+                            <td>
+                              <span className={`badge badge-${tone}`}>
+                                {run.decision ??
+                                  (run.ended_at ? "no decision" : "in progress")}
+                              </span>
+                            </td>
+                            <td className="run-cell-time tabular">
+                              {run.started_at ? (
+                                <time dateTime={run.started_at}>
+                                  {formatClock(run.started_at)}
+                                </time>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                            <td className="run-cell-status tabular">
+                              {run.ended_at ? (
+                                <span>
+                                  ended{" "}
+                                  <time dateTime={run.ended_at}>
+                                    {formatClock(run.ended_at)}
+                                  </time>
+                                </span>
+                              ) : (
+                                <span className="run-live">
+                                  <span className="live-dot" aria-hidden="true" />
+                                  live
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <section className="run-detail" aria-label="Selected run detail">
+              {logLoading && !selectedRun && (
+                <p className="loading-note">Reading the trace…</p>
+              )}
+
+              {!logLoading && !selectedRun && !pipelineError && (
+                <div className="empty-state">
+                  <p className="empty-title">Nothing to inspect yet.</p>
+                  <p>
+                    Once a Chat-Auto question triggers learning, its steps and
+                    final verdict appear here live.
+                  </p>
+                </div>
+              )}
+
+              {selectedRun && (
+                <>
+                  <div className="run-detail-head">
+                    <div>
+                      <code className="run-id">{selectedRun.run_id || "run"}</code>
+                      <h2 className="run-question">
+                        {selectedRun.question || "(question not recorded)"}
+                      </h2>
+                    </div>
+                    <div className="run-times tabular">
+                      <span>
+                        Started{" "}
                         <time dateTime={selectedRun.started_at}>
                           {formatClock(selectedRun.started_at)}
                         </time>
-                      ) : (
-                        "time not recorded"
-                      )}
-                      {selectedRun.ended_at ? (
-                        <>
-                          {" · ended "}
-                          <time dateTime={selectedRun.ended_at}>
-                            {formatClock(selectedRun.ended_at)}
-                          </time>
-                        </>
-                      ) : (
-                        " · in flight"
-                      )}
-                    </span>
+                      </span>
+                      <span>
+                        {selectedRun.ended_at ? (
+                          <>
+                            Ended{" "}
+                            <time dateTime={selectedRun.ended_at}>
+                              {formatClock(selectedRun.ended_at)}
+                            </time>
+                          </>
+                        ) : (
+                          "In flight"
+                        )}
+                      </span>
+                    </div>
                   </div>
-                  <p className="run-question">
-                    {selectedRun.question || "(question not recorded)"}
-                  </p>
-                </div>
 
-                {!selectedRun.ended_at && (
-                  <div className="progress-card">
-                    <span className="live-dot" aria-hidden="true" />
-                    A run is in progress; polling /log for fresh steps.
-                  </div>
-                )}
-
-                <div className={`verdict verdict-${runTone}`}>
-                  <div className="verdict-head">
-                    <span className="eyebrow">Final verdict</span>
-                    <span className={`badge badge-${runTone}`}>
-                      {selectedRun.decision ??
-                        (selectedRun.ended_at ? "no decision" : "in progress")}
-                    </span>
-                  </div>
-                  {selectedRun.reason && (
-                    <p className="verdict-reason">{selectedRun.reason}</p>
+                  {!selectedRun.ended_at && (
+                    <div className="progress-card">
+                      <span className="live-dot" aria-hidden="true" />
+                      A run is in progress. Refresh to check for fresh steps.
+                    </div>
                   )}
-                </div>
 
-                {selectedRun.steps.length > 0 ? (
-                  <ol className="step-list">
-                    {selectedRun.steps.map((step, index) => {
-                      const tone = stepTone(step.status);
-                      return (
-                        <li
-                          className="step"
-                          key={`${selectedRun.run_id}-${index}-${step.name}`}
-                        >
-                          <span
-                            className={`step-mark step-mark-${tone}`}
-                            aria-hidden="true"
+                  <div className={`verdict verdict-${runTone}`}>
+                    <div className="verdict-head">
+                      <span className="eyebrow">Final verdict</span>
+                      <span className={`badge badge-${runTone}`}>
+                        {selectedRun.decision ??
+                          (selectedRun.ended_at ? "no decision" : "in progress")}
+                      </span>
+                    </div>
+                    {selectedRun.reason && (
+                      <p className="verdict-reason">{selectedRun.reason}</p>
+                    )}
+                  </div>
+
+                  <div className="steps-head">
+                    <h3 className="steps-title">Step-by-step timeline</h3>
+                    <span className="count-chip tabular">
+                      {selectedRun.steps.length}{" "}
+                      {selectedRun.steps.length === 1 ? "step" : "steps"}
+                    </span>
+                  </div>
+
+                  {selectedRun.steps.length > 0 ? (
+                    <ol className="step-timeline">
+                      {selectedRun.steps.map((step, index) => {
+                        const tone = stepTone(step.status);
+                        return (
+                          <li
+                            className={`step-item step-item-${tone}`}
+                            key={`${selectedRun.run_id}-${index}-${step.name}`}
                           >
-                            {stepGlyph(step.status)}
-                          </span>
-                          <div className="step-body">
-                            <div className="step-top">
-                              <span className="step-name">{stepLabel(step.name)}</span>
-                              <code className="step-code">{step.name}</code>
-                              <span className={`step-status step-status-${tone}`}>
-                                {step.status || "unknown"}
-                              </span>
+                            <span
+                              className={`step-mark step-mark-${tone}`}
+                              aria-hidden="true"
+                            >
+                              {stepGlyph(step.status)}
+                            </span>
+                            <div className="step-body">
+                              <div className="step-top">
+                                <span className="step-name">
+                                  {stepLabel(step.name)}
+                                </span>
+                                <span className="step-code">{step.name}</span>
+                                <span className={`step-status step-status-${tone}`}>
+                                  {step.status || "unknown"}
+                                </span>
+                                {step.time && (
+                                  <time className="step-time tabular" dateTime={step.time}>
+                                    {formatClock(step.time)}
+                                  </time>
+                                )}
+                              </div>
+                              {step.detail && (
+                                <p className="step-detail">{step.detail}</p>
+                              )}
                             </div>
-                            {step.detail && (
-                              <p className="step-detail">{step.detail}</p>
-                            )}
-                            {step.time && (
-                              <time className="step-time" dateTime={step.time}>
-                                {formatClock(step.time)}
-                              </time>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                ) : (
-                  <p className="loading-note">
-                    The trace has not recorded any steps yet.
-                  </p>
-                )}
-              </>
-            )}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  ) : (
+                    <p className="loading-note">
+                      The trace has not recorded any steps yet.
+                    </p>
+                  )}
+                </>
+              )}
+            </section>
           </div>
-        </section>
+        </main>
+      )}
 
-        <section className="panel" aria-labelledby="knowledge-heading">
-          <header className="panel-head">
+      {page === "knowledge" && (
+        <main className="page-content knowledge-page">
+          <section className="page-heading">
             <div>
-              <span className="folio">03 / Knowledge &amp; queue</span>
-              <h2 id="knowledge-heading">The ledger &amp; review desk</h2>
-              <p className="panel-sub">
-                {kb.length} {kb.length === 1 ? "fact" : "facts"} on file ·{" "}
-                {pendingOnly.length} waiting for review
+              <span className="folio">Knowledge &amp; queue</span>
+              <h1>Ledger &amp; review.</h1>
+              <p className="page-lede">
+                {kb.length} {kb.length === 1 ? "fact" : "facts"} ·{" "}
+                {pendingOnly.length} awaiting review · {autoCount} auto-learned
               </p>
             </div>
-            <span className="panel-stamp">Seed · Auto · Human</span>
-          </header>
+            <div className="page-tools knowledge-tools">
+              <div className="knowledge-pills">
+                <span
+                  className="pill pill-seed tabular"
+                  title="Seed entries restored from data/kb.seed.json"
+                >
+                  <span className="pill-dot" aria-hidden="true" />
+                  Seed{" "}
+                  <strong>
+                    {seedCount}/{EXPECTED_SEED_COUNT}
+                  </strong>
+                </span>
+                <span
+                  className="pill pill-reminder"
+                  title="Before a demo, run: venv/bin/python scripts/reset_demo_state.py"
+                >
+                  <RefreshIcon />
+                  Reset reminder
+                </span>
+              </div>
+              <p className="reset-hint">
+                Before a demo:{" "}
+                <code>venv/bin/python scripts/reset_demo_state.py</code>
+              </p>
+            </div>
+          </section>
 
-          <div className="knowledge-body">
-            <div className="kb-section">
-              <div className="section-bar">
-                <span className="section-title">Knowledge base</span>
+          <section className="vault-panel" aria-labelledby="ring-heading">
+            <div className="vault-panel-head">
+              <div>
+                <span className="folio">Ledger vault</span>
+                <h2 id="ring-heading" className="vault-title">
+                  Tax Filing &amp; Ledger Vault
+                </h2>
+                <p className="vault-caption">
+                  Four record states in one source-checked ledger. The live
+                  sculpture sits on the Chat page.
+                </p>
+              </div>
+              <span className="ring-badge">
+                <span className="ring-badge-dot" aria-hidden="true" />
+                Ledger summary
+              </span>
+            </div>
+
+            <div className="vault-layout vault-layout-info">
+              <div className="ring-legend" aria-label="Knowledge vault tallies">
+                {RING_LEGEND.map((item) => (
+                  <div className="legend-item" key={item.key}>
+                    <span className={`dot dot-${item.key}`} aria-hidden="true" />
+                    <div className="legend-copy">
+                      <span className="legend-name">{item.label}</span>
+                      <span className="legend-note">{item.note}</span>
+                    </div>
+                    <span className="legend-count tabular">
+                      {ringCounts[item.key]}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <details className="source-shelf">
+                <summary>
+                  <span>Source shelf</span>
+                  <span className="source-shelf-count tabular">
+                    {vaultCitations.length} validated
+                  </span>
+                </summary>
+                <div className="source-shelf-body">
+                  <CitationLinks
+                    citations={vaultCitations}
+                    emptyText="No validated sources yet."
+                  />
+                </div>
+              </details>
+            </div>
+          </section>
+
+          <div className="knowledge-grid">
+            <section className="knowledge-sheet" aria-labelledby="kb-heading">
+              <div className="sheet-section-head">
+                <div>
+                  <span className="folio">Ledger</span>
+                  <h2 id="kb-heading">Knowledge base</h2>
+                  <p className="section-sub">Auto-learned entries marked.</p>
+                </div>
                 <span className="count-chip tabular">{kb.length} facts</span>
               </div>
+
               <div className="kb-list">
                 {kbError && (
                   <ErrorBanner
@@ -1207,10 +1440,10 @@ export default function App() {
                 )}
                 {!kbLoading && kb.length === 0 && !kbError && (
                   <div className="empty-state compact">
-                    <p className="empty-title">No facts in the ledger yet.</p>
+                    <p className="empty-title">No facts yet.</p>
                     <p>
                       Run <code>venv/bin/python scripts/reset_demo_state.py</code>{" "}
-                      to restore the seed entries.
+                      to restore the seeds.
                     </p>
                   </div>
                 )}
@@ -1228,7 +1461,7 @@ export default function App() {
                         </span>
                       )}
                       {entry.added_at && (
-                        <time className="entry-date" dateTime={entry.added_at}>
+                        <time className="entry-date tabular" dateTime={entry.added_at}>
                           {formatDay(entry.added_at)}
                         </time>
                       )}
@@ -1236,21 +1469,28 @@ export default function App() {
                     <h3 className="kb-topic">{entry.topic}</h3>
                     <p className="kb-content">{entry.content}</p>
                     {entry.applies_to && entry.applies_to !== "not stated" && (
-                      <p className="kb-applies">Applies to · {entry.applies_to}</p>
+                      <p className="kb-applies">
+                        Applies to · {entry.applies_to}
+                      </p>
                     )}
                     <EntrySources urls={entry.sources} />
                   </article>
                 ))}
               </div>
-            </div>
+            </section>
 
-            <div className="queue-section">
-              <div className="section-bar">
-                <span className="section-title">Review queue</span>
+            <section className="queue-sheet" aria-labelledby="queue-heading">
+              <div className="sheet-section-head">
+                <div>
+                  <span className="folio">Review</span>
+                  <h2 id="queue-heading">Review queue</h2>
+                  <p className="section-sub">Pending drafts only.</p>
+                </div>
                 <span className="count-chip tabular">
                   {pendingOnly.length} pending
                 </span>
               </div>
+
               <div className="pending-list">
                 {pendingError && (
                   <ErrorBanner
@@ -1270,11 +1510,8 @@ export default function App() {
                   pendingOnly.length === 0 &&
                   !pendingError && (
                     <div className="empty-state compact">
-                      <p className="empty-title">The review queue is clear.</p>
-                      <p>
-                        Drafts that score below auto-add wait here for a human
-                        signature before joining the ledger.
-                      </p>
+                      <p className="empty-title">Queue clear.</p>
+                      <p>Drafts awaiting a human signature land here.</p>
                     </div>
                   )}
                 {pendingOnly.map((item) => {
@@ -1344,18 +1581,17 @@ export default function App() {
                   </p>
                 )}
               </div>
-            </div>
+            </section>
           </div>
-        </section>
-      </main>
+        </main>
+      )}
 
-      <footer className="page-foot">
-        <span>Self-learning tax demo · local files only</span>
-        <span className="foot-cmd">
-          Reset before a demo:{" "}
-          <code>venv/bin/python scripts/reset_demo_state.py</code>
-        </span>
-      </footer>
+      {page !== "chat" && (
+        <footer className="page-foot">
+          <span>Tax Ledger · local JSON files only</span>
+          <span>Validated http(s) sources only.</span>
+        </footer>
+      )}
     </div>
   );
 }
