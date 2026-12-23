@@ -3,7 +3,7 @@ import * as THREE from "three";
 
 import type { RingCounts } from "./types";
 
-interface RingCategory {
+interface VaultCategory {
   key: keyof RingCounts;
   label: string;
   note: string;
@@ -11,46 +11,49 @@ interface RingCategory {
   angle: number;
 }
 
-const CATEGORIES: RingCategory[] = [
+const CATEGORIES: VaultCategory[] = [
   {
     key: "seed",
     label: "Seed",
-    note: "hand-written baseline",
-    color: 0x3d8b66,
-    angle: (132 * Math.PI) / 180,
+    note: "seeded baseline",
+    color: 0x1f7a5c,
+    angle: (135 * Math.PI) / 180,
   },
   {
     key: "auto",
     label: "Auto",
-    note: "learner-added, source-checked",
-    color: 0x10261b,
-    angle: (48 * Math.PI) / 180,
+    note: "auto-added, source-checked",
+    color: 0x0369a1,
+    angle: (45 * Math.PI) / 180,
   },
   {
     key: "pending",
     label: "Pending",
-    note: "waiting for human review",
-    color: 0xb07a35,
-    angle: (228 * Math.PI) / 180,
+    note: "awaiting human review",
+    color: 0xb45309,
+    angle: (225 * Math.PI) / 180,
   },
   {
     key: "verified",
     label: "Verified",
-    note: "human-signed facts",
-    color: 0x1b7a4b,
-    angle: (312 * Math.PI) / 180,
+    note: "human-signed records",
+    color: 0x1f7a5c,
+    angle: (315 * Math.PI) / 180,
   },
 ];
 
-const PAPER_COLOR = 0xf4f9f5;
-const ACCENT_COLOR = 0x1b7a4b;
-const INK_COLOR = 0x10261b;
-const NODE_RADIUS = 1.32;
-const BASE_TILT_X = 0.42;
+const ORBIT_RADIUS = 1.34;
+const ORBIT_TILT_X = 0.28;
+const BASE_TILT_X = 0.08;
+const CAMERA_Z = 6.9;
 
-interface RingNode {
+interface VaultPlate {
   key: keyof RingCounts;
   group: THREE.Group;
+}
+
+function clamp(value: number, minimum: number, maximum: number): number {
+  return Math.min(maximum, Math.max(minimum, value));
 }
 
 function usePrefersReducedMotion(): boolean {
@@ -75,13 +78,11 @@ function usePrefersReducedMotion(): boolean {
   return reduced;
 }
 
-function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.min(maximum, Math.max(minimum, value));
-}
-
 export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [hoveredKey, setHoveredKey] = useState<keyof RingCounts | null>(null);
+  const [inspectedKey, setInspectedKey] = useState<keyof RingCounts | null>(null);
+  const [webglError, setWebglError] = useState(false);
   const reducedMotion = usePrefersReducedMotion();
 
   const seedCount = Math.max(0, Math.floor(Number(counts.seed) || 0));
@@ -111,8 +112,8 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
     canvas.style.touchAction = "pan-y";
     container.appendChild(canvas);
 
-    let width = container.clientWidth || 280;
-    let height = container.clientHeight || 190;
+    let width = container.clientWidth || 340;
+    let height = container.clientHeight || 260;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -120,267 +121,352 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
         canvas,
         antialias: true,
         alpha: true,
-        powerPreference: "low-power",
+        powerPreference: "high-performance",
       });
     } catch {
-      // Keep the page usable even if WebGL is unavailable.
       canvas.remove();
+      setWebglError(true);
       return;
     }
 
+    setWebglError(false);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setClearColor(0x000000, 0);
+    renderer.setClearColor(0xe3f1f4, 0);
     renderer.setSize(width, height, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(34, width / Math.max(height, 1), 0.1, 30);
-    camera.position.set(0, 0.16, 5.5);
+    scene.background = new THREE.Color(0xe3f1f4);
+    scene.fog = new THREE.Fog(0xe3f1f4, 8.5, 15);
+
+    // Soft sky, sea-glass and warm-gold lighting for the lagoon canvas.
+    const hemisphere = new THREE.HemisphereLight(0xf2fbff, 0x93cbd1, 1.32);
+    scene.add(hemisphere);
+
+    const ambient = new THREE.AmbientLight(0xd8eef0, 0.55);
+    scene.add(ambient);
+
+    const keyLight = new THREE.DirectionalLight(0xfff8ec, 2.12);
+    keyLight.position.set(3.8, 4.4, 5.2);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x86d2ec, 1.32);
+    rimLight.position.set(-4.2, 1.8, -3.6);
+    scene.add(rimLight);
+
+    const fillLight = new THREE.DirectionalLight(0xffd9a5, 0.78);
+    fillLight.position.set(-2.4, -2.8, 4.2);
+    scene.add(fillLight);
+
+    const camera = new THREE.PerspectiveCamera(
+      34,
+      width / Math.max(height, 1),
+      0.1,
+      40,
+    );
+    camera.position.set(0, 0.1, CAMERA_Z);
     camera.lookAt(0, 0, 0);
 
-    const tiltGroup = new THREE.Group();
-    tiltGroup.rotation.x = BASE_TILT_X;
-    scene.add(tiltGroup);
+    const root = new THREE.Group();
+    root.rotation.x = BASE_TILT_X;
+    scene.add(root);
 
-    const ringGroup = new THREE.Group();
-    tiltGroup.add(ringGroup);
-
-    // Soft paper disc so the ring reads as a ledger page, not a floating widget.
-    const paperMaterial = new THREE.MeshBasicMaterial({
-      color: 0xf7fbf8,
-      transparent: true,
-      opacity: 0.86,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    // Shared PBR materials.
+    const brassMaterial = new THREE.MeshStandardMaterial({
+      color: 0x0d6274,
+      metalness: 0.55,
+      roughness: 0.34,
     });
-    const paperDisc = new THREE.Mesh(new THREE.CircleGeometry(1.96, 72), paperMaterial);
-    paperDisc.position.z = -0.06;
-    ringGroup.add(paperDisc);
-
-    // Outer botanical rule and inner hairline.
-    const outerRingMaterial = new THREE.MeshBasicMaterial({
-      color: ACCENT_COLOR,
-      transparent: true,
-      opacity: 0.62,
-      depthWrite: false,
+    const brassDeepMaterial = new THREE.MeshStandardMaterial({
+      color: 0x084c5c,
+      metalness: 0.5,
+      roughness: 0.4,
     });
-    const outerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.7, 0.013, 6, 180),
-      outerRingMaterial,
+    const slateMaterial = new THREE.MeshStandardMaterial({
+      color: 0x122b34,
+      metalness: 0.35,
+      roughness: 0.5,
+      flatShading: true,
+    });
+    const slateLightMaterial = new THREE.MeshStandardMaterial({
+      color: 0xd08a2e,
+      metalness: 0.45,
+      roughness: 0.38,
+      flatShading: true,
+    });
+    const paperMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfbfefd,
+      metalness: 0.05,
+      roughness: 0.85,
+    });
+    const inkMaterial = new THREE.MeshStandardMaterial({
+      color: 0x4b6570,
+      metalness: 0.05,
+      roughness: 0.8,
+    });
+
+    // Faceted lagoon-teal and warm-gold seal centerpiece.
+    const sealGroup = new THREE.Group();
+    sealGroup.position.z = 0.04;
+    root.add(sealGroup);
+
+    const backPlate = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.67, 0.72, 0.16, 8),
+      slateMaterial,
     );
-    outerRing.position.z = 0.01;
-    ringGroup.add(outerRing);
+    backPlate.rotation.x = Math.PI / 2;
+    backPlate.position.z = -0.06;
+    sealGroup.add(backPlate);
 
-    const innerRingMaterial = new THREE.MeshBasicMaterial({
-      color: INK_COLOR,
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-    });
-    const innerRing = new THREE.Mesh(
-      new THREE.TorusGeometry(1.04, 0.007, 6, 150),
-      innerRingMaterial,
+    const outerCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.63, 0.034, 8, 8),
+      brassDeepMaterial,
     );
-    innerRing.position.z = 0.01;
-    ringGroup.add(innerRing);
+    outerCollar.position.z = 0.05;
+    sealGroup.add(outerCollar);
 
-    // Faint ledger rules at the center of the ring.
-    const ledgerWidths = [0.86, 0.72, 0.56];
-    const ledgerOpacities = [0.13, 0.1, 0.08];
-    ledgerWidths.forEach((ruleWidth, index) => {
-      const ruleMaterial = new THREE.MeshBasicMaterial({
-        color: INK_COLOR,
-        transparent: true,
-        opacity: ledgerOpacities[index],
-        depthWrite: false,
-      });
-      const rule = new THREE.Mesh(
-        new THREE.PlaneGeometry(ruleWidth, 0.008),
-        ruleMaterial,
-      );
-      rule.position.set(0, (1 - index) * 0.12, 0.02);
-      ringGroup.add(rule);
-    });
+    const innerCollar = new THREE.Mesh(
+      new THREE.TorusGeometry(0.45, 0.028, 8, 32),
+      brassMaterial,
+    );
+    innerCollar.position.z = 0.12;
+    sealGroup.add(innerCollar);
 
-    // Compass ticks around the outer rule.
-    const majorTickMaterial = new THREE.MeshBasicMaterial({
-      color: INK_COLOR,
+    const coreSeal = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.4, 0),
+      brassMaterial,
+    );
+    coreSeal.position.z = 0.13;
+    sealGroup.add(coreSeal);
+
+    const coreInset = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.17, 0),
+      slateLightMaterial,
+    );
+    coreInset.position.z = 0.43;
+    sealGroup.add(coreInset);
+
+    const embossBarTop = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 0.026, 0.035),
+      slateMaterial,
+    );
+    embossBarTop.position.set(0, 0.12, 0.56);
+    sealGroup.add(embossBarTop);
+
+    const embossBarBottom = new THREE.Mesh(
+      new THREE.BoxGeometry(0.22, 0.026, 0.035),
+      slateMaterial,
+    );
+    embossBarBottom.position.set(0, -0.08, 0.56);
+    sealGroup.add(embossBarBottom);
+
+    // Orbital track plane.
+    const orbitGroup = new THREE.Group();
+    orbitGroup.rotation.x = ORBIT_TILT_X;
+    root.add(orbitGroup);
+
+    const trackMaterial = new THREE.MeshStandardMaterial({
+      color: 0x0d6274,
+      metalness: 0.45,
+      roughness: 0.38,
       transparent: true,
-      opacity: 0.36,
-      depthWrite: false,
+      opacity: 0.45,
     });
-    const minorTickMaterial = new THREE.MeshBasicMaterial({
-      color: INK_COLOR,
-      transparent: true,
-      opacity: 0.18,
-      depthWrite: false,
-    });
-    const majorTickGeometry = new THREE.BoxGeometry(0.01, 0.11, 0.01);
-    const minorTickGeometry = new THREE.BoxGeometry(0.01, 0.055, 0.01);
-    const tickRadius = 1.85;
-    for (let index = 0; index < 36; index += 1) {
-      const angle = (index / 36) * Math.PI * 2;
-      const isMajor = index % 9 === 0;
-      const tick = new THREE.Mesh(
-        isMajor ? majorTickGeometry : minorTickGeometry,
-        isMajor ? majorTickMaterial : minorTickMaterial,
-      );
-      tick.position.set(
-        Math.cos(angle) * tickRadius,
-        Math.sin(angle) * tickRadius,
-        0.02,
-      );
-      tick.rotation.z = angle - Math.PI / 2;
-      ringGroup.add(tick);
-    }
+    const outerTrack = new THREE.Mesh(
+      new THREE.TorusGeometry(ORBIT_RADIUS, 0.008, 8, 128),
+      trackMaterial,
+    );
+    orbitGroup.add(outerTrack);
 
-    const nodes: RingNode[] = [];
+    const innerTrackMaterial = new THREE.MeshStandardMaterial({
+      color: 0xd08a2e,
+      metalness: 0.4,
+      roughness: 0.4,
+      transparent: true,
+      opacity: 0.3,
+    });
+    const innerTrack = new THREE.Mesh(
+      new THREE.TorusGeometry(0.84, 0.0065, 6, 96),
+      innerTrackMaterial,
+    );
+    orbitGroup.add(innerTrack);
+
+    const plates: VaultPlate[] = [];
     const hitMeshes: THREE.Mesh[] = [];
 
     for (const category of CATEGORIES) {
       const count = safeCounts[category.key];
       const active = count > 0;
-      const baseRadius = 0.12 + Math.min(count, 12) * 0.0065;
-      const nodeGroup = new THREE.Group();
-      nodeGroup.position.set(
-        Math.cos(category.angle) * NODE_RADIUS,
-        Math.sin(category.angle) * NODE_RADIUS,
-        0.09,
-      );
 
-      const sealMaterial = new THREE.MeshBasicMaterial({
+      const plateGroup = new THREE.Group();
+      plateGroup.position.set(
+        Math.cos(category.angle) * ORBIT_RADIUS,
+        Math.sin(category.angle) * ORBIT_RADIUS,
+        0.04,
+      );
+      plateGroup.rotation.y = Math.sin(category.angle) * -0.32;
+      plateGroup.rotation.x = Math.cos(category.angle) * 0.16;
+
+      const coverMaterial = new THREE.MeshStandardMaterial({
         color: category.color,
+        metalness: active ? 0.58 : 0.35,
+        roughness: 0.42,
         transparent: true,
-        opacity: active ? 0.96 : 0.28,
-        depthWrite: active,
+        opacity: active ? 1 : 0.45,
       });
-      const seal = new THREE.Mesh(
-        new THREE.CylinderGeometry(baseRadius, baseRadius, 0.06, 44),
-        sealMaterial,
-      );
-      seal.rotation.x = Math.PI / 2;
-      nodeGroup.add(seal);
+      const paperPlateMaterial = paperMaterial.clone();
+      paperPlateMaterial.transparent = true;
+      paperPlateMaterial.opacity = active ? 1 : 0.62;
 
-      const haloMaterial = new THREE.MeshBasicMaterial({
-        color: category.color,
-        transparent: true,
-        opacity: active ? 0.58 : 0.22,
-        depthWrite: false,
+      const cover = new THREE.Mesh(
+        new THREE.BoxGeometry(0.44, 0.58, 0.085),
+        coverMaterial,
+      );
+      plateGroup.add(cover);
+
+      const spine = new THREE.Mesh(
+        new THREE.BoxGeometry(0.055, 0.58, 0.095),
+        brassDeepMaterial,
+      );
+      spine.position.x = -0.212;
+      plateGroup.add(spine);
+
+      const filingTab = new THREE.Mesh(
+        new THREE.BoxGeometry(0.17, 0.09, 0.09),
+        coverMaterial,
+      );
+      filingTab.position.set(0.1, 0.33, 0);
+      plateGroup.add(filingTab);
+
+      const paperFace = new THREE.Mesh(
+        new THREE.BoxGeometry(0.31, 0.42, 0.025),
+        paperPlateMaterial,
+      );
+      paperFace.position.set(0.01, -0.02, 0.055);
+      plateGroup.add(paperFace);
+
+      const lineWidths = [0.23, 0.2, 0.16];
+      lineWidths.forEach((lineWidth, index) => {
+        const ledgerLine = new THREE.Mesh(
+          new THREE.BoxGeometry(lineWidth, 0.014, 0.012),
+          inkMaterial,
+        );
+        ledgerLine.position.set(
+          0.01 - (0.23 - lineWidth) / 2,
+          0.09 - index * 0.08,
+          0.075,
+        );
+        plateGroup.add(ledgerLine);
       });
-      const halo = new THREE.Mesh(
-        new THREE.TorusGeometry(baseRadius + 0.062, 0.008, 6, 48),
-        haloMaterial,
-      );
-      halo.position.z = 0.035;
-      nodeGroup.add(halo);
 
-      const innerMaterial = new THREE.MeshBasicMaterial({
-        color: PAPER_COLOR,
-        transparent: true,
-        opacity: active ? 0.92 : 0.45,
-        depthWrite: false,
-      });
-      const innerRing = new THREE.Mesh(
-        new THREE.TorusGeometry(baseRadius * 0.45, 0.006, 6, 28),
-        innerMaterial,
+      const sealTab = new THREE.Mesh(
+        new THREE.BoxGeometry(0.09, 0.09, 0.03),
+        brassMaterial,
       );
-      innerRing.position.z = 0.052;
-      nodeGroup.add(innerRing);
-
-      const innerDot = new THREE.Mesh(
-        new THREE.CircleGeometry(baseRadius * 0.18, 20),
-        innerMaterial,
-      );
-      innerDot.position.z = 0.05;
-      nodeGroup.add(innerDot);
+      sealTab.position.set(0.06, -0.2, 0.07);
+      sealTab.rotation.z = Math.PI / 4;
+      plateGroup.add(sealTab);
 
       const hitMaterial = new THREE.MeshBasicMaterial({
-        color: 0xffffff,
         transparent: true,
         opacity: 0,
         depthWrite: false,
-        side: THREE.DoubleSide,
       });
       const hitMesh = new THREE.Mesh(
-        new THREE.CircleGeometry(baseRadius + 0.18, 32),
+        new THREE.BoxGeometry(0.64, 0.78, 0.2),
         hitMaterial,
       );
-      hitMesh.position.z = 0.1;
-      hitMesh.userData.ringKey = category.key;
-      nodeGroup.add(hitMesh);
+      hitMesh.position.y = 0.02;
+      hitMesh.userData.vaultKey = category.key;
+      plateGroup.add(hitMesh);
       hitMeshes.push(hitMesh);
 
-      ringGroup.add(nodeGroup);
-      nodes.push({ key: category.key, group: nodeGroup });
+      orbitGroup.add(plateGroup);
+      plates.push({ key: category.key, group: plateGroup });
     }
 
     const raycaster = new THREE.Raycaster();
-    const pointerNdc = new THREE.Vector2(2, 2);
+    let activeHoverKey: keyof RingCounts | null = null;
+    let selectedKey: keyof RingCounts | null = null;
+    let reportedHover: keyof RingCounts | null = null;
     let pointerX = 0;
     let pointerY = 0;
-    let currentOffsetX = 0;
-    let currentOffsetY = 0;
-    let idleRotation = reducedMotion ? 0 : 0.25;
-    let activeHoverKey: keyof RingCounts | null = null;
-    let lastReportedHover: keyof RingCounts | null = null;
+    let currentTiltX = BASE_TILT_X;
+    let currentTiltY = 0;
+    let orbitAngle = 0;
 
     const reportHover = (key: keyof RingCounts | null) => {
-      if (lastReportedHover !== key) {
-        lastReportedHover = key;
+      if (reportedHover !== key) {
+        reportedHover = key;
         setHoveredKey(key);
       }
     };
 
-    const applyTilt = () => {
-      tiltGroup.rotation.x = BASE_TILT_X + currentOffsetX;
-      tiltGroup.rotation.y = currentOffsetY;
-      ringGroup.rotation.z = idleRotation;
-    };
-
-    const pickHover = () => {
-      if (pointerNdc.x > 1.5 || pointerNdc.y > 1.5) {
-        activeHoverKey = null;
-        reportHover(null);
-        canvas.style.cursor = "default";
-        return;
+    const pickAt = (clientX: number, clientY: number): keyof RingCounts | null => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return null;
       }
-
+      const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -(((clientY - rect.top) / rect.height) * 2 - 1);
       scene.updateMatrixWorld(true);
-      raycaster.setFromCamera(pointerNdc, camera);
+      raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
       const hits = raycaster.intersectObjects(hitMeshes, false);
-      const key =
-        hits.length > 0
-          ? ((hits[0].object.userData.ringKey as keyof RingCounts | undefined) ?? null)
-          : null;
-      activeHoverKey = key;
-      reportHover(key);
-      canvas.style.cursor = key ? "pointer" : "default";
+      if (hits.length > 0) {
+        return (
+          (hits[0].object.userData.vaultKey as keyof RingCounts | undefined) ??
+          null
+        );
+      }
+      return null;
     };
 
-    const applyHoverScales = (immediate: boolean) => {
-      for (const node of nodes) {
-        const targetScale = activeHoverKey === node.key ? 1.34 : 1;
+    const applyPlatePose = (angleOffset: number) => {
+      for (const plate of plates) {
+        const category = CATEGORIES.find((item) => item.key === plate.key);
+        if (!category) {
+          continue;
+        }
+        const angle = category.angle + angleOffset;
+        plate.group.position.set(
+          Math.cos(angle) * ORBIT_RADIUS,
+          Math.sin(angle) * ORBIT_RADIUS,
+          0.04 + Math.sin(angle * 2) * 0.05,
+        );
+        plate.group.rotation.y = Math.sin(angle) * -0.32;
+        plate.group.rotation.x = Math.cos(angle) * 0.16;
+      }
+    };
+
+    const applyScales = (immediate: boolean) => {
+      for (const plate of plates) {
+        const targetScale =
+          activeHoverKey === plate.key
+            ? 1.16
+            : selectedKey === plate.key
+              ? 1.09
+              : 1;
         if (immediate) {
-          node.group.scale.setScalar(targetScale);
+          plate.group.scale.setScalar(targetScale);
         } else {
-          const currentScale = node.group.scale.x;
-          node.group.scale.setScalar(
-            currentScale + (targetScale - currentScale) * 0.16,
-          );
+          const current = plate.group.scale.x;
+          plate.group.scale.setScalar(current + (targetScale - current) * 0.18);
         }
       }
     };
 
-    const renderNow = () => {
-      renderer.render(scene, camera);
+    const applyPose = () => {
+      root.rotation.x = currentTiltX;
+      root.rotation.y = currentTiltY;
+      sealGroup.rotation.y = currentTiltY * 0.5;
+      applyPlatePose(orbitAngle);
+      applyScales(reducedMotion);
     };
 
-    const updateReducedPose = () => {
-      currentOffsetX = pointerY * 0.14;
-      currentOffsetY = pointerX * 0.2;
-      applyTilt();
-      applyHoverScales(true);
-      pickHover();
-      renderNow();
+    const renderNow = () => {
+      renderer.render(scene, camera);
     };
 
     const handlePointerMove = (event: PointerEvent) => {
@@ -388,36 +474,52 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
       if (rect.width <= 0 || rect.height <= 0) {
         return;
       }
-      const normalizedX = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      const normalizedY = -(((event.clientY - rect.top) / rect.height) * 2 - 1);
-      pointerX = clamp(normalizedX, -1, 1);
-      pointerY = clamp(normalizedY, -1, 1);
-      pointerNdc.set(pointerX, pointerY);
+      pointerX = clamp(((event.clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+      pointerY = clamp(
+        -(((event.clientY - rect.top) / rect.height) * 2 - 1),
+        -1,
+        1,
+      );
+      const key = pickAt(event.clientX, event.clientY);
+      activeHoverKey = key;
+      reportHover(key);
+      canvas.style.cursor = key ? "pointer" : "default";
 
       if (reducedMotion) {
-        updateReducedPose();
+        applyScales(true);
+        renderNow();
       }
     };
 
     const handlePointerLeave = () => {
       pointerX = 0;
       pointerY = 0;
-      pointerNdc.set(2, 2);
+      activeHoverKey = null;
+      reportHover(null);
+      canvas.style.cursor = "default";
       if (reducedMotion) {
-        updateReducedPose();
-      } else {
-        activeHoverKey = null;
-        reportHover(null);
-        canvas.style.cursor = "default";
+        applyScales(true);
+        renderNow();
+      }
+    };
+
+    const handleClick = (event: MouseEvent) => {
+      const key = pickAt(event.clientX, event.clientY);
+      selectedKey = key;
+      setInspectedKey(key);
+      if (reducedMotion) {
+        applyScales(true);
+        renderNow();
       }
     };
 
     canvas.addEventListener("pointermove", handlePointerMove);
     canvas.addEventListener("pointerleave", handlePointerLeave);
+    canvas.addEventListener("click", handleClick);
 
     const handleResize = () => {
-      const nextWidth = Math.max(1, container.clientWidth || 280);
-      const nextHeight = Math.max(1, container.clientHeight || 190);
+      const nextWidth = Math.max(1, container.clientWidth || 340);
+      const nextHeight = Math.max(1, container.clientHeight || 260);
       if (nextWidth === width && nextHeight === height) {
         return;
       }
@@ -426,9 +528,7 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      if (reducedMotion) {
-        renderNow();
-      }
+      renderNow();
     };
 
     let resizeObserver: ResizeObserver | null = null;
@@ -441,30 +541,27 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
 
     let animationId: number | null = null;
     if (!reducedMotion) {
-      applyTilt();
+      applyPose();
+      renderNow();
       let lastFrame = performance.now();
 
       const animate = (now: number) => {
         const delta = Math.min((now - lastFrame) / 1000, 0.05);
         lastFrame = now;
 
-        idleRotation += delta * 0.075;
-        const tiltEase = Math.min(1, delta * 5.5);
-        currentOffsetX += (pointerY * 0.14 - currentOffsetX) * tiltEase;
-        currentOffsetY += (pointerX * 0.2 - currentOffsetY) * tiltEase;
+        orbitAngle += delta * 0.14;
+        const ease = Math.min(1, delta * 4.2);
+        currentTiltX += (BASE_TILT_X - pointerY * 0.18 - currentTiltX) * ease;
+        currentTiltY += (pointerX * 0.28 - currentTiltY) * ease;
 
-        applyTilt();
-        pickHover();
-        applyHoverScales(false);
+        applyPose();
         renderNow();
         animationId = window.requestAnimationFrame(animate);
       };
 
       animationId = window.requestAnimationFrame(animate);
     } else {
-      applyTilt();
-      applyHoverScales(true);
-      pickHover();
+      applyPose();
       renderNow();
     }
 
@@ -479,6 +576,7 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
       }
       canvas.removeEventListener("pointermove", handlePointerMove);
       canvas.removeEventListener("pointerleave", handlePointerLeave);
+      canvas.removeEventListener("click", handleClick);
 
       const geometries = new Set<THREE.BufferGeometry>();
       const materials = new Set<THREE.Material>();
@@ -499,14 +597,19 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();
-      setHoveredKey(null);
     };
   }, [seedCount, autoCount, pendingCount, verifiedCount, reducedMotion]);
 
   const hoveredCategory =
-    hoveredKey === null
-      ? null
-      : CATEGORIES.find((category) => category.key === hoveredKey) ?? null;
+    hoveredKey !== null
+      ? (CATEGORIES.find((category) => category.key === hoveredKey) ?? null)
+      : null;
+  const inspectedCategory =
+    hoveredCategory === null && inspectedKey !== null
+      ? (CATEGORIES.find((category) => category.key === inspectedKey) ?? null)
+      : null;
+  const shownCategory = hoveredCategory ?? inspectedCategory;
+  const isPinned = hoveredCategory === null && inspectedCategory !== null;
 
   return (
     <div className="ring-wrap">
@@ -514,25 +617,33 @@ export default function KnowledgeRing({ counts }: { counts: RingCounts }) {
         ref={containerRef}
         className="ring-canvas"
         role="img"
-        aria-label="Interactive 3D knowledge ring. Move your pointer across the ring to tilt it and hover a seal to inspect Seed, Auto, Pending, and Verified counts."
-      />
+        aria-label="3D Tax Filing and Ledger Vault. Hover or click a filing plate to inspect Seed, Auto-learned, Pending review, and Human-verified records."
+      >
+        {webglError && (
+          <div className="vault-fallback">
+            <span className="vault-fallback-title">Tax Filing &amp; Ledger Vault</span>
+            <span>3D preview unavailable on this device.</span>
+          </div>
+        )}
+      </div>
       <div className="ring-tooltip" role="status" aria-live="polite">
-        {hoveredCategory ? (
+        {shownCategory ? (
           <>
-            <span className={`dot dot-${hoveredCategory.key}`} aria-hidden="true" />
+            <span className={`dot dot-${shownCategory.key}`} aria-hidden="true" />
             <span>
-              <strong>{hoveredCategory.label}</strong>
+              <strong>{shownCategory.label}</strong>
               {" · "}
               <span className="tabular">
-                {counts[hoveredCategory.key]}{" "}
-                {counts[hoveredCategory.key] === 1 ? "fact" : "facts"}
+                {counts[shownCategory.key]}{" "}
+                {counts[shownCategory.key] === 1 ? "record" : "records"}
               </span>
               {" · "}
-              {hoveredCategory.note}
+              {shownCategory.note}
+              {isPinned ? " · pinned" : ""}
             </span>
           </>
         ) : (
-          <span>Tilt the ring with your pointer; hover a seal to read its tally.</span>
+          <span>Hover or click a filing plate to inspect a record state.</span>
         )}
       </div>
     </div>

@@ -118,5 +118,17 @@
     ],
     "added_at": "2026-12-18",
     "added_by": "seed"
+  },
+  {
+    "id": "kb_013",
+    "topic": "TDS Rate on Rent",
+    "content": "Under Section 194-I, the rate of Tax Deducted at Source (TDS) on rent is 2% for the use of plant, machinery, or equipment. The TDS rate is 10% for the use of land, buildings, furniture, or fittings.",
+    "sources": [
+      "https://www.incometaxindia.gov.in/w/what-are-the-provisions-in-the-income-tax-act-that-govern-the-deduction-of-tax-at-source-on-rent-payments-"
+    ],
+    "applies_to": "not stated",
+    "score": 1.0,
+    "added_at": "2026-12-23T17:01:41.123367+00:00",
+    "added_by": "auto"
   }
 ]
