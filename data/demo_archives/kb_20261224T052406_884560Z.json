@@ -1,0 +1,213 @@
+[
+  {
+    "id": "kb_001",
+    "topic": "Old vs new tax regime basics",
+    "content": "Indian individual taxpayers can choose between the new tax regime (default in recent years) and the old tax regime. The new regime generally offers lower slab rates with fewer exemptions and deductions, while the old regime allows claiming deductions such as HRA and Chapter VI-A sections if eligible. Confirm the applicable financial year rules on the official portal before filing.",
+    "sources": [
+      "https://www.incometax.gov.in/iec/fMinistry-or-regime-guide"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_002",
+    "topic": "Standard deduction basics",
+    "content": "Standard deduction is a flat deduction available against salary/pension income without needing separate expense bills for that component. Eligibility and exact rupee limits depend on the chosen tax regime and the applicable financial year. Check the official Income Tax India portal for the current year's amount.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_003",
+    "topic": "Section 80C overview",
+    "content": "Section 80C of the Income-tax Act provides deductions for specified investments and expenditures (such as EPF, PPF, ELSS, or life insurance premiums, subject to statutory conditions). Availability depends on regime selection and eligibility rules for the relevant tax year. Verify current limits and qualifying instruments on official sources.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_004",
+    "topic": "HRA exemption basics",
+    "content": "House Rent Allowance (HRA) exemption is available to eligible salaried taxpayers who pay rent for accommodation they do not own, subject to statutory conditions under the Income-tax Act. The exempt portion is generally the minimum of prescribed components based on salary, rent paid, and city category. Check regime applicability for your filing year.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_005",
+    "topic": "ITR forms overview",
+    "content": "Income Tax Return (ITR) forms (such as ITR-1, ITR-2, ITR-3, and ITR-4) are prescribed based on taxpayer category, income sources, residential status, and thresholds. Choosing the wrong form can lead to defective-return notices. Confirm the exact form for your profile on the e-filing portal.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_006",
+    "topic": "PAN basics",
+    "content": "Permanent Account Number (PAN) is a ten-character alphanumeric identifier issued by the Income Tax Department to track financial transactions and tax filings. It is required for filing returns, receiving most refunds, and many banking or compliance actions. Keep PAN linked/valid per current government directives.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_007",
+    "topic": "Advance tax basics",
+    "content": "Advance tax is income tax paid in installments during the financial year rather than only at year-end filing. It generally applies when estimated tax liability after TDS crosses the statutory threshold. Interest may apply for delayed or short installments under the Income-tax Act.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_008",
+    "topic": "Filing due-date basics",
+    "content": "Statutory ITR due dates depend on taxpayer category (such as non-audit individuals versus audit cases). Filing after the due date can trigger late fees, interest, or restrictions on carrying forward certain losses. Always check official notifications for extensions or year-specific deadlines.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_009",
+    "topic": "Refund status basics",
+    "content": "An income tax refund arises when taxes paid or deducted exceed final assessed tax liability. Taxpayers can track processing and refund status on the e-filing portal after e-verification of the return. Bank account validation and PAN-bank linking are required for credit.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_010",
+    "topic": "Form 16 basics",
+    "content": "Form 16 is a TDS certificate issued by an employer summarizing salary paid and tax deducted at source for the financial year. It typically has Part A (certificate/TDS summary) and Part B (salary and deduction annexure). Use it alongside AIS and Form 26AS when reconciling returns.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_011",
+    "topic": "Tax slab concept",
+    "content": "Income tax slabs divide taxable income into progressive brackets, where higher portions of income are taxed at higher marginal rates rather than applying the top rate to all income. Rebates, surcharges, and cess may also affect final tax payable. Verify current slab tables on the official portal.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_012",
+    "topic": "TDS concept (general)",
+    "content": "Tax Deducted at Source (TDS) requires the payer to deduct a specified share of tax before crediting or paying certain incomes, depositing it with the government. It acts as advance collection and usually appears as credit in the payee's tax statements. Specific rates and thresholds vary by section.",
+    "sources": [
+      "https://www.incometax.gov.in/"
+    ],
+    "added_at": "2026-12-18",
+    "added_by": "seed"
+  },
+  {
+    "id": "kb_013",
+    "topic": "ITR Form for Salaried Individuals",
+    "content": "A salaried individual with income from house property can use ITR-1 (SAHAJ). ITR-1 applies to individuals with income from salary or pension, up to two house properties (excluding cases with brought forward losses), and other sources, provided their total income does not exceed Rs. 50 lakh.",
+    "sources": [
+      "https://www.incometaxindia.gov.in/w/who-can-use-itr-1-sahaj-",
+      "https://www.incometaxindia.gov.in/w/filing-the-return-of-income%E2%80%8B"
+    ],
+    "applies_to": "not stated",
+    "score": 1.0,
+    "added_at": "2026-12-23T17:59:01.267086+00:00",
+    "added_by": "auto"
+  },
+  {
+    "id": "kb_014",
+    "topic": "Section 87A Rebate Limit",
+    "content": "Under the new tax regime, the income threshold for claiming a tax rebate under Section 87A for resident individuals has been increased from Rs. 7 lakhs to Rs. 12 lakhs. Additionally, the maximum rebate amount has been raised from Rs. 25,000 to Rs. 60,000.",
+    "sources": [
+      "https://www.incometaxindia.gov.in/documents/d/guest/budgethighlights_2025-26-pdf-1",
+      "https://incometaxindia.gov.in/documents/d/guest/highlights-to-finance-act-2025-pdf-1"
+    ],
+    "applies_to": "2025-26",
+    "score": 1.0,
+    "added_at": "2026-12-23T18:03:07.654821+00:00",
+    "added_by": "auto"
+  },
+  {
+    "id": "kb_015",
+    "topic": "Sovereign Gold Bond Redemption Gains",
+    "content": "The redemption of Sovereign Gold Bonds issued by the RBI under the Sovereign Gold Bond Scheme, 2015, shall not be treated as a transfer for resident individuals. Additionally, the benefit of indexation is allowed when computing capital gains for sovereign gold bonds.",
+    "sources": [
+      "https://incometaxindia.gov.in/Charts%20%20Tables/Benefits_available_only_to_Resident_Persons.htm",
+      "https://www.incometaxindia.gov.in/w/%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8B%E2%80%8Bspecial-provisions-for-sale-of-debentures%E2%80%8B"
+    ],
+    "applies_to": "AY 2026-27",
+    "score": 1.0,
+    "added_at": "2026-12-23T18:04:47.464470+00:00",
+    "added_by": "auto"
+  },
+  {
+    "id": "kb_016",
+    "topic": "Tax audit turnover threshold under Section 44AB",
+    "content": "For a person carrying on business, the tax audit turnover threshold under Section 44AB is Rs. 1 crore. This limit is increased to Rs. 10 crores if cash receipts and cash payments do not exceed 5% of the total receipts and payments respectively. For individuals opting for the presumptive taxation scheme under section 44AD, the provision does not apply unless their turnover exceeds Rs. 2 crores.",
+    "sources": [
+      "https://www.incometaxindia.gov.in/w/as-per-section-44ab-who-is-compulsorily-required-to-get-his-accounts-audited-i.e.-who-is-covered-by-tax-audit-",
+      "http://www.incometaxindia.gov.in/w/section-44ab-36",
+      "https://www.incometaxindia.gov.in/w/section-44ab-39"
+    ],
+    "applies_to": "not stated",
+    "score": 1.0,
+    "added_at": "2026-12-23T18:08:22.223498+00:00",
+    "added_by": "auto"
+  },
+  {
+    "id": "kb_017",
+    "topic": "ITR Refund Processing and Withholding",
+    "content": "Refund processing by the tax department starts only after the return is e-verified and normally takes 4-5 weeks to be credited. However, a refund may be withheld if an assessment or reassessment is pending. The Assessing Officer can withhold a refund of Rs. 10 lakh or more with prior approval and after recording reasons in writing.",
+    "sources": [
+      "https://www.incometaxindia.gov.in/documents/20117/42998/Refund-of-Income-Tax_2026-05-26_04-58-33_7944a6_en.pdf/5874cf5e-282e-2c35-cc5d-272078222681",
+      "https://www.incometax.gov.in/iec/foportal/help/all-topics/e-filing-services/check-refund-status-UM?mobile-app=1"
+    ],
+    "applies_to": "not stated",
+    "score": 1.0,
+    "added_at": "2026-12-23T18:18:00.031812+00:00",
+    "added_by": "auto"
+  },
+  {
+    "id": "kb_018",
+    "topic": "Section 87A Rebate Special Income",
+    "content": "When resident individuals opt for the new tax regime, incomes chargeable to tax at special rates are excluded from calculating the Section 87A rebate. No rebate is allowed against the tax on any special income.",
+    "sources": [
+      "https://incometaxindia.gov.in/w/tax-rates-and-computation",
+      "https://incometaxindia.gov.in/documents/d/guest/highlights-to-finance-act-2025-pdf-1"
+    ],
+    "applies_to": "AY 2026-27 onwards",
+    "score": 1.0,
+    "added_at": "2026-12-23T18:18:34.447391+00:00",
+    "added_by": "auto"
+  },
+  {
+    "id": "kb_019",
+    "topic": "Outstanding Tax Demand Adjustment",
+    "content": "If you do not respond to an outstanding tax demand, the demand will be confirmed. It will then be adjusted against any refund due to you, or shown as a demand payable against your PAN if no refund is due.",
+    "sources": [
+      "https://www.incometax.gov.in/iec/foportal/help/respond-to-outstanding-demand-faq"
+    ],
+    "applies_to": "not stated",
+    "score": 1.0,
+    "added_at": "2026-12-23T18:18:57.932682+00:00",
+    "added_by": "auto"
+  }
+]

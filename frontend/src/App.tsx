@@ -5,7 +5,6 @@ import { ApiError, apiGet, apiPost, errorMessage } from "./api";
 import { findCitations, sourceShelf, uniqueSourceDomains } from "./citations";
 import KnowledgeRing from "./KnowledgeRing";
 import type {
-  ChatMode,
   Citation,
   KBEntry,
   LearningSummary,
@@ -63,7 +62,6 @@ interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
-  mode: ChatMode;
   learning: LearningSummary | null;
   citations: Citation[];
   learnedSources?: Array<{ url: string; host: string }>;
@@ -578,7 +576,6 @@ export default function App() {
   const [queueNotice, setQueueNotice] = useState<string | null>(null);
   const [busyPending, setBusyPending] = useState<BusyPending | null>(null);
 
-  const [mode, setMode] = useState<ChatMode>("auto");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [isSending, setIsSending] = useState(false);
@@ -713,6 +710,7 @@ export default function App() {
   }, [runs, selectedRunId, fallbackRun]);
 
   const runsNewestFirst = useMemo(() => [...runs].reverse(), [runs]);
+  const kbNewestFirst = useMemo(() => [...kb].reverse(), [kb]);
 
   const runActive = Boolean(activeRun);
 
@@ -734,7 +732,6 @@ export default function App() {
         id: nextMessageId(),
         role: "user",
         text: question,
-        mode,
         learning: null,
         citations: [],
       },
@@ -746,104 +743,76 @@ export default function App() {
     setIsSending(true);
 
     try {
-      if (mode === "auto") {
-        setSelectedRunId(null);
-        const response = await apiPost<unknown>("/chat-auto", {
-          question,
-          history,
-        });
-        const payload = ensureRecord(response, "learning");
-        if (typeof payload.answer !== "string" || !isRecord(payload.learning)) {
-          throw new ApiError(
-            "The backend returned an unexpected learning response. Please check the server log.",
-          );
-        }
-        const learning = toLearningSummary(payload.learning);
-        const answer = payload.answer;
-        const isFallback = learning.triggered || answer === FALLBACK_MESSAGE;
-        const displayText = isFallback ? FALLBACK_MESSAGE : answer;
-        const refreshedKb = await refreshKb();
-        const currentKb = refreshedKb ?? kb;
-        const citations = isFallback
-          ? []
-          : findCitations(question, displayText, currentKb);
-
-        let learnedSources: Array<{ url: string; host: string }> = [];
-        if (learning.triggered && learning.decision === "added") {
-          const newAutoEntries = currentKb.filter(
-            (entry) =>
-              entry.added_by === "auto" &&
-              (!beforeKbIds.has(entry.id) || beforeKbIds.size === 0),
-          );
-          const latestEntry = [...newAutoEntries].sort((a, b) => {
-            const aTime = a.added_at ? Date.parse(a.added_at) : 0;
-            const bTime = b.added_at ? Date.parse(b.added_at) : 0;
-            return bTime - aTime;
-          })[0];
-          if (latestEntry) {
-            learnedSources = uniqueSourceDomains(latestEntry.sources);
-          }
-        }
-
-        await Promise.allSettled([refreshPending(), refreshLog(false)]);
-        setMessages((current) => [
-          ...current,
-          {
-            id: nextMessageId(),
-            role: "assistant",
-            text: displayText,
-            mode: "auto",
-            learning,
-            citations,
-            learnedSources,
-          },
-        ]);
-      } else {
-        const response = await apiPost<unknown>("/chat", { question });
-        const payload = ensureRecord(response, "chat");
-        if (typeof payload.answer !== "string") {
-          throw new ApiError(
-            "The backend returned an unexpected chat response. Please check the server log.",
-          );
-        }
-        const answer = payload.answer;
-        const isFallback = answer === FALLBACK_MESSAGE;
-        const citations = isFallback ? [] : findCitations(question, answer, kb);
-        setMessages((current) => [
-          ...current,
-          {
-            id: nextMessageId(),
-            role: "assistant",
-            text: answer,
-            mode: "raw",
-            learning: null,
-            citations,
-          },
-        ]);
+      setSelectedRunId(null);
+      const response = await apiPost<unknown>("/chat-auto", {
+        question,
+        history,
+      });
+      const payload = ensureRecord(response, "learning");
+      if (typeof payload.answer !== "string" || !isRecord(payload.learning)) {
+        throw new ApiError(
+          "The backend returned an unexpected learning response. Please check the server log.",
+        );
       }
+      const learning = toLearningSummary(payload.learning);
+      const answer = payload.answer;
+      const isFallback = learning.triggered || answer === FALLBACK_MESSAGE;
+      const displayText = isFallback ? FALLBACK_MESSAGE : answer;
+      const refreshedKb = await refreshKb();
+      const currentKb = refreshedKb ?? kb;
+      const citations = isFallback
+        ? []
+        : findCitations(question, displayText, currentKb);
+
+      let learnedSources: Array<{ url: string; host: string }> = [];
+      if (learning.triggered && learning.decision === "added") {
+        const newAutoEntries = currentKb.filter(
+          (entry) =>
+            entry.added_by === "auto" &&
+            (!beforeKbIds.has(entry.id) || beforeKbIds.size === 0),
+        );
+        const latestEntry = [...newAutoEntries].sort((a, b) => {
+          const aTime = a.added_at ? Date.parse(a.added_at) : 0;
+          const bTime = b.added_at ? Date.parse(b.added_at) : 0;
+          return bTime - aTime;
+        })[0];
+        if (latestEntry) {
+          learnedSources = uniqueSourceDomains(latestEntry.sources);
+        }
+      }
+
+      await Promise.allSettled([refreshPending(), refreshLog(false)]);
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextMessageId(),
+          role: "assistant",
+          text: displayText,
+          learning,
+          citations,
+          learnedSources,
+        },
+      ]);
     } catch (err) {
       const message = errorMessage(err);
       setChatError(message);
-      if (mode === "auto") {
-        setMessages((current) => [
-          ...current,
-          {
-            id: nextMessageId(),
-            role: "assistant",
-            text: FALLBACK_MESSAGE,
-            mode: "auto",
-            learning: {
-              triggered: true,
-              decision: "failed",
-              reason: message,
-              new_answer: null,
-            },
-            citations: [],
-            learnedSources: [],
+      setMessages((current) => [
+        ...current,
+        {
+          id: nextMessageId(),
+          role: "assistant",
+          text: FALLBACK_MESSAGE,
+          learning: {
+            triggered: true,
+            decision: "failed",
+            reason: message,
+            new_answer: null,
           },
-        ]);
-        void refreshLog(true);
-      }
+          citations: [],
+          learnedSources: [],
+        },
+      ]);
+      void refreshLog(true);
     } finally {
       setIsSending(false);
     }
@@ -922,24 +891,6 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="mode-toggle" role="group" aria-label="Chat mode">
-            <button
-              type="button"
-              className={`mode-option ${mode === "auto" ? "mode-option-active" : ""}`}
-              aria-pressed={mode === "auto"}
-              onClick={() => setMode("auto")}
-            >
-              Chat-Auto
-            </button>
-            <button
-              type="button"
-              className={`mode-option ${mode === "raw" ? "mode-option-active" : ""}`}
-              aria-pressed={mode === "raw"}
-              onClick={() => setMode("raw")}
-            >
-              Raw-Chat
-            </button>
-          </div>
         </div>
       </header>
 
@@ -992,7 +943,7 @@ export default function App() {
                       message.citations.length > 0 && (
                         <MessageSources citations={message.citations} />
                       )}
-                    {message.role === "assistant" && message.mode === "auto" && (
+                    {message.role === "assistant" && (
                       <LearningNote message={message} />
                     )}
                   </div>
@@ -1005,9 +956,7 @@ export default function App() {
                       <i />
                       <i />
                     </span>
-                    <span>
-                      {mode === "auto" ? "Learning…" : "Thinking…"}
-                    </span>
+                    <span>Learning…</span>
                   </div>
                 )}
                 <div ref={threadEndRef} />
@@ -1035,11 +984,7 @@ export default function App() {
                       value={draft}
                       onChange={(event) => setDraft(event.target.value)}
                       onKeyDown={handleComposerKeyDown}
-                      placeholder={
-                        mode === "auto"
-                          ? "Ask a tax question…"
-                          : "Ask the strict tax bot…"
-                      }
+                      placeholder="Ask a tax question…"
                       rows={2}
                     />
                     <button
@@ -1048,13 +993,7 @@ export default function App() {
                       disabled={isSending || !draft.trim()}
                     >
                       <SendIcon />
-                      <span>
-                        {isSending
-                          ? "Working…"
-                          : mode === "auto"
-                            ? "Ask & learn"
-                            : "Ask bot"}
-                      </span>
+                      <span>{isSending ? "Working…" : "Ask"}</span>
                     </button>
                   </div>
                 </form>
@@ -1120,8 +1059,8 @@ export default function App() {
                 <div className="empty-state compact">
                   <p className="empty-title">No runs on record yet.</p>
                   <p>
-                    Ask a gap question in Chat with Chat-Auto selected; runs will
-                    appear here as the loop works.
+                    Ask a gap question in Chat; runs will appear here as
+the loop works.
                   </p>
                 </div>
               )}
@@ -1213,7 +1152,7 @@ export default function App() {
                 <div className="empty-state">
                   <p className="empty-title">Nothing to inspect yet.</p>
                   <p>
-                    Once a Chat-Auto question triggers learning, its steps and
+                    Once a Chat question triggers learning, its steps and
                     final verdict appear here live.
                   </p>
                 </div>
@@ -1423,7 +1362,9 @@ export default function App() {
                 <div>
                   <span className="folio">Ledger</span>
                   <h2 id="kb-heading">Knowledge base</h2>
-                  <p className="section-sub">Auto-learned entries marked.</p>
+                  <p className="section-sub">
+                    Newest first · Auto-learned entries marked.
+                  </p>
                 </div>
                 <span className="count-chip tabular">{kb.length} facts</span>
               </div>
@@ -1447,7 +1388,7 @@ export default function App() {
                     </p>
                   </div>
                 )}
-                {kb.map((entry) => (
+                {kbNewestFirst.map((entry) => (
                   <article
                     key={entry.id}
                     className={`kb-card ${entry.added_by === "auto" ? "kb-card-auto" : ""}`}
@@ -1479,19 +1420,29 @@ export default function App() {
               </div>
             </section>
 
-            <section className="queue-sheet" aria-labelledby="queue-heading">
-              <div className="sheet-section-head">
-                <div>
+            <details className="queue-drawer">
+              <summary className="queue-drawer-summary">
+                <span className="queue-drawer-leading">
                   <span className="folio">Review</span>
-                  <h2 id="queue-heading">Review queue</h2>
-                  <p className="section-sub">Pending drafts only.</p>
-                </div>
-                <span className="count-chip tabular">
-                  {pendingOnly.length} pending
+                  <span id="queue-heading" className="queue-drawer-title">
+                    Review queue
+                  </span>
+                  <span className="count-chip tabular">
+                    {pendingOnly.length} pending
+                  </span>
                 </span>
-              </div>
+                <span className="queue-drawer-hint">
+                  {pendingOnly.length > 0
+                    ? "Pending drafts awaiting approval"
+                    : "Queue clear"}
+                </span>
+                <span className="queue-drawer-caret" aria-hidden="true">
+                  ▾
+                </span>
+              </summary>
 
-              <div className="pending-list">
+              <div className="queue-drawer-body">
+                <div className="pending-list">
                 {pendingError && (
                   <ErrorBanner
                     message={pendingError}
@@ -1580,8 +1531,9 @@ export default function App() {
                     for audit.
                   </p>
                 )}
+                </div>
               </div>
-            </section>
+            </details>
           </div>
         </main>
       )}

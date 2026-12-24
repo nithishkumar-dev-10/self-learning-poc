@@ -1,5 +1,3 @@
-export type ChatMode = "auto" | "raw";
-
 export interface KBEntry {
   id: string;
   topic: string;
