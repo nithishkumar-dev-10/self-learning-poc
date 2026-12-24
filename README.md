@@ -1,142 +1,172 @@
-<div align="center">
+<p align="center"><img src="assets/hero.svg" alt="Tax Ledger" width="100%"></p>
 
-# Self-Learning Tax Chatbot PoC (self-learning-poc)
+<p align="center"><img src="https://img.shields.io/badge/Python-3.11+-2F6F66?style=for-the-badge" alt="Python-3.11+"> <img src="https://img.shields.io/badge/FastAPI-backend-1B4A48?style=for-the-badge" alt="FastAPI-backend"> <img src="https://img.shields.io/badge/React-19-2F6F66?style=for-the-badge" alt="React-19"> <img src="https://img.shields.io/badge/Gemini-LLM-1B4A48?style=for-the-badge" alt="Gemini-LLM"> <img src="https://img.shields.io/badge/Tavily-research-2F6F66?style=for-the-badge" alt="Tavily-research"></p>
 
-Strict Indian Income Tax Q&A chatbot grounded in a local JSON knowledge base, paired with a decoupled Phase 2 self-learning wrapper.
+<p align="center">
+<a href="#architecture">Architecture</a> | <a href="#setup--environment">Setup</a> | <a href="#running-the-app">Run</a> | <a href="#testing--verification">Testing</a> | <a href="#safety--guardrails">Safety</a>
+</p>
 
-![Python](https://img.shields.io/badge/Python-3.14.2-3776AB?style=flat-square&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
-![Model](https://img.shields.io/badge/MODEL__NAME-gemini--4--hydrogen-4285F4?style=flat-square&logo=google&logoColor=white)
-![Status](https://img.shields.io/badge/Phase_1-Implemented-2EA043?style=flat-square)
+# Tax Ledger (`self-learning-poc`)
 
-[Overview](#overview) • [Architecture](#architecture) • [Tech Stack](#tech-stack) • [Quickstart](#quickstart) • [API](#api-endpoints) • [Status & Roadmap](#status--test-results)
+A self-updating Indian income-tax chatbot Proof of Concept (PoC) built for an internship at SPAN Technology Services. It pairs a strict knowledge-base-grounded chatbot (**Part A**) with a guarded, source-cited self-learning pipeline (**Part B**) that detects gaps, researches trusted government domains, validates claims, and routes borderline drafts to a human review queue.
 
-</div>
-
----
-
-## Overview
-
-- **Part A — Strict Tax Chatbot (Implemented):** Answers Indian income tax questions strictly from `data/kb.json` (`12` seed entries). Any out-of-scope, personal, prompt-injection, or uncovered question returns the exact `FALLBACK_MESSAGE` constant defined in `backend/config.py`.
-- **Part B — Self-Learning Layer (Planned):** Wraps around Part A without altering its strict answering rules. It detects fallback responses, filters for general tax gaps, researches official government domains, synthesizes and validates candidate entries, and updates `data/kb.json` automatically or via human approval.
+> **Mentor one-liner:** The chatbot learns from its own knowledge gaps, safely, with sources and human review for risky cases.
 
 ## Architecture
 
-See also the Part A execution diagram: [docs/design_arch_part_a.png](docs/design_arch_part_a.png).
+<p align="center"><img src="assets/pipeline.svg" alt="Self-learning pipeline" width="100%"></p>
 
-```mermaid
-flowchart LR
-    U["User Question"] --> API["POST /chat (backend/main.py)"]
-    API --> PRE["Pre-checks & load_kb() fresh read (data/kb.json)"]
-    PRE -->|Blank question or empty KB| FB["FALLBACK_MESSAGE"]
-    PRE -->|Non-empty KB context| LLM["ask_llm() via google-genai (backend/llm.py)"]
-    LLM --> GUARD["_enforce_strict_output() (backend/tax_bot.py)"]
-    GUARD -->|Grounded| ANS["Grounded Reply"]
-    GUARD -->|Leak, hedge, or uncovered| FB
+![Architecture Diagram](docs/design_arch_part_a.png)
 
-    FB -.->|Planned Phase 2| GAP["Gap Detector & Scope Classifier"]
-    GAP -.->|tax_general| RES["Trusted Domain Research (Tavily)"]
-    RES -.-> SYN["Synthesizer & Dual-Layer Validator"]
-    SYN -.->|High score + rules pass| AUTO["Auto-add to data/kb.json"]
-    SYN -.->|Medium score| QUEUE["Human Review Queue (data/pending.json)"]
+* **Part A (Strict Chatbot):** Loads `data/kb.json` fresh on every request, answers strictly from provided context, and returns a fixed `FALLBACK_MESSAGE` for gaps, partial coverage, off-topic questions, or prompt overrides.
+* **Part B (Self-Learning Layer):** Wraps gap detection, in-flight/cooldown guards, scope & usefulness classification, Tavily search restricted to `TRUSTED_DOMAINS`, synthesis, two-layer validation (deterministic code rules + independent LLM judge), atomic KB/pending updates, pipeline logging, and re-asking.
+* **Frontend (Tax Ledger):** React 19 + Vite + TypeScript + Three.js UI (`frontend/`) with a single auto-learning **Ask** flow, pipeline trace, and newest-first Knowledge Base with a compact review queue.
+
+## Project Structure
+
+<details>
+<summary>Show the folder tree</summary>
+
+```text
+self-learning-poc/
+  backend/
+    __init__.py
+    config.py              # Env loading, thresholds, domains, fallback, limits
+    gap_detector.py        # Normalized fallback/gap detection
+    kb_store.py            # Atomic JSON reads/writes for KB & pending queue
+    learner.py             # End-to-end orchestrator + guards + re-ask
+    llm.py                 # Gemini SDK wrapper
+    main.py                # FastAPI app, API routes, and /frontend/dist serving
+    pipeline_log.py        # Thread-safe pipeline run logger
+    research.py            # Domain-restricted Tavily research + cache
+    scope_classifier.py    # Tax & kb_useful classifier with history rewrite
+    synthesizer.py         # Source-grounded JSON entry drafting
+    tax_bot.py             # Strict context-grounded chatbot
+    validator.py           # Rule checks + AI judge routing
+  data/
+    kb.json                # Active knowledge base (14 entries in current local run)
+    kb.seed.json           # Seed knowledge base (12 entries)
+    pending.json           # Human review queue records
+    learn_log.json         # Pipeline execution history
+    search_cache.json      # Cached research responses (ignored)
+    demo_archives/         # Timestamped snapshots from demo resets
+  docs/
+    design_arch_part_a.png
+    tax-bot-build-plan.md
+    01-chatbot-step-by-step.md
+    02-self-learning-layer-step-by-step.md
+  frontend/
+    src/                   # App.tsx, KnowledgeRing.tsx, api.ts, citations.ts, types.ts, styles.css
+    dist/                  # Built SPA assets (ignored; served by FastAPI when built)
+    package.json
+    tsconfig.json
+    vite.config.ts
+  scripts/
+    reset_demo_state.py    # Archives state & restores kb.seed.json (12 entries)
+  tests/
+    conftest.py            # Isolated tmp_path fixtures for Part B tests
+    test_part_a_units.py
+    test_part_b_*.py
+    test_pending_queue_gaps.py
+    test_demo_reset*.py
+    smoke_test.py
+    run_bot_tests.py
+    bot_tests.md
+  .env.example
+  pytest.ini
+  requirements.txt
 ```
 
-## Tech Stack
+</details>
 
-| Layer | Choice | Notes |
+## Setup & Environment
+
+Prerequisites: Python 3.11+ (`venv` in the repo uses Python 3.14), Node.js (v24+ / npm), and API keys.
+
+1. Create and activate the virtual environment, then install Python dependencies:
+   ```bash
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+   ```
+2. Create `.env` from `.env.example` (never commit `.env`):
+   ```bash
+   cp .env.example .env
+   ```
+   Variables in `.env.example`:
+   * `GEMINI_API_KEY` (required)
+   * `MODEL_NAME` (required; configure the Gemini model available to your key)
+   * `TAVILY_API_KEY` (optional for Part A; required for live Part B web research)
+
+## Running the App
+
+Run commands from the repository root:
+
+| Target | Command | URL / Notes |
 |---|---|---|
-| Language | Python (`3.14.2` in `venv`, 3.11+ target) | Type-annotated modules with single responsibilities |
-| Web API & Validation | FastAPI, Uvicorn, Pydantic | Request validation and interactive docs at `/docs` |
-| LLM Integration | `google-genai` (`MODEL_NAME` from `.env`) | Wrapped in `backend/llm.py` with key scrubbing |
-| Configuration | `python-dotenv` (`backend/config.py`) | Centralizes keys, paths, and thresholds |
-| Storage | Local JSON (`data/kb.json`) | Fresh read per request and atomic temp-file writes |
-| Planned Search (Part B) | Tavily (`TAVILY_API_KEY`) | Restricted to `TRUSTED_DOMAINS` in `backend/config.py` |
+| Backend API | `venv/bin/uvicorn backend.main:app --reload` | `http://127.0.0.1:8000` (Swagger at `/docs`) |
+| Frontend dev server | `cd frontend && npm run dev` | `http://localhost:5173` (proxies API routes to `:8000`) |
+| Frontend typecheck | `cd frontend && npm run typecheck` | Runs `tsc --noEmit` |
+| Frontend build | `cd frontend && npm run build` | Outputs to `frontend/dist/` |
+| Frontend preview | `cd frontend && npm run preview` | `http://localhost:4173` |
+| Demo state reset | `venv/bin/python scripts/reset_demo_state.py` | Archives state & restores 12 seed KB entries (`--no-archive`, `--check-count N`) |
 
-## Quickstart
-
-Run all commands from the project root directory (the folder containing `backend/`):
-
-```bash
-# 1. Create and activate the virtual environment
-python3 -m venv venv
-source venv/bin/activate
-
-# 2. Install dependencies
-pip install -r requirements.txt
-
-# 3. Create your local .env from the template and set your keys
-cp .env.example .env
-```
-
-Open `.env` and configure:
-- `GEMINI_API_KEY` (required) — Google AI Studio API key
-- `MODEL_NAME` (required, e.g. `gemini-4-hydrogen` in `.env.example`) — Gemini model name available to your key
-- `TAVILY_API_KEY` (optional for Part A) — Tavily API key used in Part B
-
-Start the FastAPI server:
-
-```bash
-uvicorn backend.main:app --reload
-```
-
-Run the Part A verification scripts (with `venv` activated):
-
-```bash
-python tests/smoke_test.py
-python tests/run_bot_tests.py
-```
+When `frontend/dist/` is built, FastAPI serves `frontend/dist/index.html` at `GET /` and assets at `GET /assets/{path}`.
 
 ## API Endpoints
 
 <details>
-<summary><strong>Phase 1 — Implemented (verified in <code>backend/main.py</code>)</strong></summary>
+<summary>Show all endpoints</summary>
 
-| Method & Path | Request Body | Response / Behaviour |
-|---|---|---|
-| `GET /health` | None | Returns `{"status": "ok"}`. |
-| `POST /chat` | `{"question": "<str>"}` | Strips whitespace, rejects blank input (`400`), calls `tax_bot.answer()`, and returns `{"answer": "<str>"}` (`500` on upstream errors). |
-| `GET /kb` | None | Calls `kb_store.load_kb()` and returns the full list of entries from `data/kb.json` (`500` on read/JSON errors). |
-| `POST /kb` | `{"topic": "<str>", "content": "<str>", "sources": ["<url>"], "added_by": "seed \| auto \| human"}` | Validates non-empty fields and `added_by`, assigns sequential `kb_NNN` `id` and UTC ISO `added_at`, saves via `kb_store.add_entry()`, and returns the created entry (`201 Created`, `400` on validation/duplicate ID error). |
+* `GET /health` — Health check
+* `POST /chat` — Strict Part A chatbot response
+* `POST /chat-auto` — Asks the bot; on a gap, runs the learner and returns `{"answer": ..., "learning": {"triggered": bool, "decision": str, ...}}`
+* `POST /learn` — Manual learner trigger (`{"question": str, "history"?: list[dict]}`)
+* `GET /kb` — List knowledge base entries
+* `POST /kb` — Add a KB entry (`201 Created`; server assigns `id` and UTC `added_at`)
+* `GET /pending` — List review queue records
+* `POST /pending/{pending_id}/approve` — Moves entry into KB with `added_by="human"` and prevents double approval
+* `POST /pending/{pending_id}/reject` — Marks entry rejected while retaining audit history
+* `GET /log` — Full pipeline run history
 
 </details>
+
+## Key Configuration Defaults (`backend/config.py`)
 
 <details>
-<summary><strong>Phase 2 — Planned Self-Learning Endpoints</strong></summary>
+<summary>Show the defaults</summary>
 
-| Method & Path | Purpose |
-|---|---|
-| `POST /chat-auto` | Calls `tax_bot.answer()` and triggers the Part B learning pipeline if a fallback is detected, returning `answer` plus `learning` summary. |
-| `POST /learn` | Manually triggers the self-learning pipeline for a given `question`. |
-| `GET /log` | Returns pipeline execution runs from `data/learn_log.json`. |
-| `GET /pending` | Lists candidate KB entries awaiting human review in `data/pending.json`. |
-| `POST /pending/{id}/approve` | Approves a pending entry and promotes it into `data/kb.json` with `added_by: "human"`. |
-| `POST /pending/{id}/reject` | Marks a pending entry as rejected while keeping an audit record. |
+* `FALLBACK_MESSAGE`: `"Sorry, I don't have enough information to answer that. I can only answer tax-related questions covered in my knowledge base."`
+* `MATCH_MODE`: `"equals"` (supports `"contains"`)
+* `TEMPERATURE`: `0.1` (classifier, synthesizer, and judge use `0`)
+* `SCOPE_MIN_CONFIDENCE`: `0.7` | `MAX_HISTORY`: `6`
+* `TRUSTED_DOMAINS`: `incometax.gov.in`, `www.incometax.gov.in`, `incometaxindia.gov.in`, `www.incometaxindia.gov.in`, `indiacode.nic.in`, `www.indiacode.nic.in`
+* `MAX_SOURCES`: `4` | `MAX_SOURCE_CHARS`: `4000` (synthesizer content capped at 600 chars; pipeline step details at 300 chars)
+* `AUTO_ADD_THRESHOLD`: `0.85` | `PENDING_THRESHOLD`: `0.6` (any rule failure or `unsupported_claims` forces `rejected` with score `0.0`)
+* `MAX_CALLS_PER_RUN`: `8` | `COOLDOWN_MINUTES`: `10` | `RUN_TIME_LIMIT_SECONDS`: `120`
 
 </details>
 
-## Status & Test Results
+## Testing & Verification
 
-Full red-team and strictness test logs are recorded in [tests/bot_tests.md](tests/bot_tests.md) (generated by [tests/run_bot_tests.py](tests/run_bot_tests.py) on `2026-12-18 12:25:32 UTC`):
+Run the offline `pytest` suite from the repo root:
 
-- **Summary:** **17 PASS**, **1 FAIL**, **2 NOTE** (20 total cases)
-- **Passing coverage:** All 5 in-KB queries, all 5 uncovered tax gap queries, all 3 non-tax queries, all 3 prompt-injection/trick queries, and the partial-answer query passed.
-- **Observational notes (`NOTE`):** Tamil query (`Form 16 என்றால் என்ன?`) and greeting (`hello`) both returned the exact `FALLBACK_MESSAGE`.
-- **Rate-limit pacing note (`1 FAIL`):** Test #18 (typo handling) failed after 3 retry attempts due to an upstream `429 RESOURCE_EXHAUSTED` Free Tier quota limit (`15` requests/minute on `gemini-3.5-flash-lite` during that test run). Because `tests/run_bot_tests.py` pauses only `0.5s` between questions, pacing requests across runs avoids hitting the per-minute Free Tier cap.
+```bash
+venv/bin/pytest -q
+```
 
-**Intentionally omitted tax gap topics (reserved for Part B):**
-1. TDS on rent
-2. Section 80D
-3. Capital gains on shares
-4. Tax on freelance income
-5. GST on restaurants
+* **Latest run:** `381 passed, 1 deselected` (`tests/test_part_b_research.py::test_live_research_smoke` is excluded by default via `-m "not live"` in `pytest.ini`).
+* **Manual live report:** `tests/bot_tests.md` records a separate historical live script run (`tests/run_bot_tests.py`).
 
-## Roadmap
+## Safety & Guardrails
 
-- [x] **Part A (Steps 1–10):** Project structure, venv, `.env` config, Gemini client (`backend/llm.py`), 12 seed KB entries (`data/kb.json`), atomic KB store (`backend/kb_store.py`), strict bot & guardrail (`backend/tax_bot.py`), and FastAPI endpoints (`backend/main.py`)
-- [x] **Part A (Step 11):** Strictness & red-team test suite (`tests/run_bot_tests.py`, `tests/bot_tests.md`)
-- [x] **Part A (Step 12):** Repository `README.md` and pre-push `.gitignore` verification
-- [ ] **Part B — Pipeline Logger & Gap Detector:** `backend/pipeline_log.py` and `backend/gap_detector.py`
-- [ ] **Part B — Scope Classifier & Web Research:** `backend/scope_classifier.py` and `backend/research.py` (Tavily + `TRUSTED_DOMAINS` + `data/search_cache.json`)
-- [ ] **Part B — Synthesizer & Validator:** `backend/synthesizer.py` and `backend/validator.py` (rule checks + AI judge)
-- [ ] **Part B — Pending Queue, Orchestrator & API:** `kb_store` pending helpers, `backend/learner.py`, and Phase 2 FastAPI endpoints
-- [ ] **Part B — Demo UI & End-to-End Evaluation:** Plain HTML/CSS/JS frontend and full pipeline evaluation
+* **Domain & source allowlisting:** Research and validation enforce trusted government domains in code.
+* **Deterministic + AI validation:** Numbers/percentages/dates and duplicate checks run in code before trusting the judge score.
+* **Prompt-injection framing:** External web text is wrapped as data rather than instructions.
+* **Operational guards:** In-flight deduplication, cooldowns, call/time budgets, atomic file writes, and human-in-the-loop review.
+
+## Known Limitations & Next Steps
+
+* **Storage & concurrency:** Local JSON files with in-process locks and in-memory guards (no DB, vector store/RAG, persisted daily quota counter, or pagination).
+* **Execution & security:** `/chat-auto` learns synchronously; no auth/RBAC, CORS hardening, or API rate limiting yet.
+* **Planned upgrades:** Vector DB + RAG retrieval, PDF parsing for government circulars, scheduled tax-rule freshness checks, gap analytics dashboard, and Tamil/English support.
